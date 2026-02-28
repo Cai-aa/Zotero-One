@@ -21,6 +21,34 @@
       preference="extensions.zotero.zotero-one.input"
     ></html:input>
   </hbox>
+  <hbox align="center">
+    <html:label for="zotero-prefpane-zotero-one-extractFolder"
+      >PDF 提取默认文件夹：</html:label
+    >
+    <html:input
+      type="text"
+      id="zotero-prefpane-zotero-one-extractFolder"
+      preference="extensions.zotero.zotero-one.extractDefaultFolder"
+      style="flex: 1; min-width: 200px;"
+      readonly="true"
+    ></html:input>
+    <button
+      id="zotero-prefpane-zotero-one-extractFolderBtn"
+      label="浏览..."
+      oncommand="
+        var fp = Components.classes['@mozilla.org/filepicker;1'].createInstance(Components.interfaces.nsIFilePicker);
+        fp.init(window, '选择默认提取文件夹', Components.interfaces.nsIFilePicker.modeGetFolder);
+        fp.open(function(rv) {
+          if (rv === Components.interfaces.nsIFilePicker.returnOK) {
+            var input = document.getElementById('zotero-prefpane-zotero-one-extractFolder');
+            input.value = fp.file.path;
+            input.dispatchEvent(new Event('change', {bubbles: true}));
+            Zotero.Prefs.set('extensions.zotero.zotero-one.extractDefaultFolder', fp.file.path, true);
+          }
+        });
+      "
+    />
+  </hbox>
   <hbox class="virtualized-table-container" flex="1" height="300px">
     <html:div id="zotero-one-table-container" />
   </hbox>
@@ -28,6 +56,6 @@
 <vbox>
   <html:label
     data-l10n-id="zotero-one-pref-help"
-    data-l10n-args='{"time": "2026-02-25 09:17:41","name": "Zotero One","version":"0.1.0"}'
+    data-l10n-args='{"time": "2026-02-27 20:58:43","name": "Zotero One","version":"0.1.0"}'
   ></html:label>
 </vbox>

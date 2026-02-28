@@ -30,6 +30,8 @@
     "update-deps": "npm update --save"
   },
   "dependencies": {
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^5.4.624",
     "zotero-plugin-toolkit": "^5.0.0-1"
   },
   "devDependencies": {

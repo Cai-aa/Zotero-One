@@ -21,6 +21,34 @@
       preference="input"
     ></html:input>
   </hbox>
+  <hbox align="center">
+    <html:label for="zotero-prefpane-__addonRef__-extractFolder"
+      >PDF 提取默认文件夹：</html:label
+    >
+    <html:input
+      type="text"
+      id="zotero-prefpane-__addonRef__-extractFolder"
+      preference="extractDefaultFolder"
+      style="flex: 1; min-width: 200px;"
+      readonly="true"
+    ></html:input>
+    <button
+      id="zotero-prefpane-__addonRef__-extractFolderBtn"
+      label="浏览..."
+      oncommand="
+        var fp = Components.classes['@mozilla.org/filepicker;1'].createInstance(Components.interfaces.nsIFilePicker);
+        fp.init(window, '选择默认提取文件夹', Components.interfaces.nsIFilePicker.modeGetFolder);
+        fp.open(function(rv) {
+          if (rv === Components.interfaces.nsIFilePicker.returnOK) {
+            var input = document.getElementById('zotero-prefpane-__addonRef__-extractFolder');
+            input.value = fp.file.path;
+            input.dispatchEvent(new Event('change', {bubbles: true}));
+            Zotero.Prefs.set('extensions.zotero.__addonRef__.extractDefaultFolder', fp.file.path, true);
+          }
+        });
+      "
+    />
+  </hbox>
   <hbox class="virtualized-table-container" flex="1" height="300px">
     <html:div id="__addonRef__-table-container" />
   </hbox>

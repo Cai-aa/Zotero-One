@@ -10,6 +10,7 @@ export class QuickPreview {
   private static editedData: { [key: string]: any } = {};
   private static tagsExpanded = false;
   private static isPDFMode = false;
+  private static pdfIframe: HTMLIFrameElement | null = null;
 
   /**
    * 初始化快速预览功能
@@ -326,7 +327,7 @@ export class QuickPreview {
       background: white;
     `;
 
-    // 只显示文献信息，移除PDF预览功能
+    // 内容区域按当前模式渲染（文献信息 / PDF预览）
     const itemInfo = this.createItemInfoPanel(doc, item);
     contentArea.appendChild(itemInfo);
 
@@ -1349,9 +1350,7 @@ export class QuickPreview {
     item: Zotero.Item,
   ): HTMLElement {
     const container = doc.createElement("div");
-    container.style.cssText = `
-      padding: 20px 20px 40px 20px;
-      overflow-y: auto;
+    const baseStyle = `
       background: white;
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       height: 100%;
@@ -1359,6 +1358,19 @@ export class QuickPreview {
       -webkit-user-select: text;
       -moz-user-select: text;
       -ms-user-select: text;
+    `;
+    container.style.cssText = this.isPDFMode
+      ? `
+      ${baseStyle}
+      padding: 0;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    `
+      : `
+      ${baseStyle}
+      padding: 20px 20px 40px 20px;
+      overflow-y: auto;
     `;
 
     // 根据模式显示不同内容
@@ -1511,197 +1523,56 @@ export class QuickPreview {
   }
 
   /**
-   * 加载PDF内容
+   * 加载 PDF 内容 — 父级读取数据 → postMessage 发给 chrome:// iframe → pdf.js 渲染
    */
   private static async loadPDFContent(
     container: HTMLElement,
     pdfAttachment: Zotero.Item,
   ): Promise<void> {
     try {
-      // 方法1: 尝试直接使用iframe加载PDF (Zotero 7最兼容的方式)
-      if (await this.loadWithSimpleIframe(container, pdfAttachment)) {
+      const doc = container.ownerDocument || Zotero.getMainWindow()?.document;
+      if (!doc) {
+        this.showPDFInfo(container, pdfAttachment);
         return;
       }
 
-      // 方法2: 尝试使用embed标签
-      if (await this.loadWithEmbed(container, pdfAttachment)) {
+      let filePath: string | false = false;
+      try { filePath = pdfAttachment.getFilePath(); } catch { /* */ }
+      if (!filePath) {
+        try { filePath = await pdfAttachment.getFilePathAsync(); } catch { /* */ }
+      }
+      if (!filePath) {
+        ztoolkit.log("PDF file path not found for attachment:", pdfAttachment.id);
+        this.showPDFInfo(container, pdfAttachment);
         return;
       }
+      ztoolkit.log("PDF file path:", filePath);
 
-      // 方法3: 尝试使用object标签
-      if (await this.loadWithObject(container, pdfAttachment)) {
-        return;
-      }
+      const viewerURL =
+        `chrome://${addon.data.config.addonRef}/content/pdfViewer.html` +
+        `?path=${encodeURIComponent(filePath as string)}`;
+      ztoolkit.log("Loading PDF viewer:", viewerURL);
 
-      // 方法4: 显示PDF信息和打开按钮
-      this.showPDFInfo(container, pdfAttachment);
+      const iframe = doc.createElement("iframe");
+      iframe.style.cssText =
+        "width:100%;height:100%;border:none;background:#525659;";
+      this.pdfIframe = iframe;
+
+      iframe.addEventListener("error", () => {
+        ztoolkit.log("PDF viewer iframe error");
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        this.pdfIframe = null;
+        this.showPDFInfo(container, pdfAttachment);
+      });
+
+      iframe.src = viewerURL;
+      container.appendChild(iframe);
     } catch (error) {
       ztoolkit.log("Error loading PDF content:", error);
-      this.createErrorMessage(
-        container,
-        "PDF加载失败: " +
-        (error instanceof Error ? error.message : String(error)),
-      );
+      this.showPDFInfo(container, pdfAttachment);
     }
   }
 
-  /**
-   * 使用简单的iframe加载PDF
-   */
-  private static async loadWithSimpleIframe(
-    container: HTMLElement,
-    pdfAttachment: Zotero.Item,
-  ): Promise<boolean> {
-    try {
-      const doc = container.ownerDocument || Zotero.getMainWindow()?.document;
-      if (!doc) return false;
-
-      // 获取PDF文件路径
-      const pdfPath = this.getPDFPath(pdfAttachment);
-      if (!pdfPath) return false;
-
-      ztoolkit.log("Loading PDF with simple iframe:", pdfPath);
-
-      // 创建iframe
-      const iframe = doc.createElement("iframe");
-      iframe.style.cssText = `
-        width: 100%;
-        height: 100%;
-        border: none;
-        background: white;
-      `;
-
-      // 直接设置src为PDF路径
-      iframe.src = pdfPath;
-
-      container.appendChild(iframe);
-
-      // 简单的加载成功检查
-      return new Promise((resolve) => {
-        iframe.onload = () => {
-          ztoolkit.log("PDF iframe loaded");
-          resolve(true);
-        };
-        iframe.onerror = () => {
-          ztoolkit.log("PDF iframe error");
-          resolve(false);
-        };
-        // 设置一个超时，如果onload没触发但也可能显示了
-        setTimeout(() => {
-          resolve(true);
-        }, 500);
-      });
-    } catch (error) {
-      ztoolkit.log("Error with simple iframe method:", error);
-      return false;
-    }
-  }
-
-  /**
-   * 使用embed标签加载PDF
-   */
-  private static async loadWithEmbed(
-    container: HTMLElement,
-    pdfAttachment: Zotero.Item,
-  ): Promise<boolean> {
-    try {
-      const doc = container.ownerDocument || Zotero.getMainWindow()?.document;
-      if (!doc) return false;
-
-      const pdfPath = this.getPDFPath(pdfAttachment);
-      if (!pdfPath) return false;
-
-      const embed = doc.createElement("embed");
-      embed.style.cssText = `
-        width: 100%;
-        height: 100%;
-        border: none;
-      `;
-      embed.src = pdfPath;
-      embed.type = "application/pdf";
-
-      let loadSuccess = false;
-      embed.onload = () => {
-        loadSuccess = true;
-        ztoolkit.log("PDF loaded with embed tag");
-      };
-
-      container.appendChild(embed);
-
-      // 等待一段时间检查是否加载成功
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          if (loadSuccess || embed.clientHeight > 0) {
-            resolve(true);
-          } else {
-            if (embed.parentNode) {
-              embed.parentNode.removeChild(embed);
-            }
-            resolve(false);
-          }
-        }, 1500);
-      });
-    } catch (error) {
-      ztoolkit.log("Error with embed method:", error);
-      return false;
-    }
-  }
-
-  /**
-   * 使用object标签加载PDF
-   */
-  private static async loadWithObject(
-    container: HTMLElement,
-    pdfAttachment: Zotero.Item,
-  ): Promise<boolean> {
-    try {
-      const doc = container.ownerDocument || Zotero.getMainWindow()?.document;
-      if (!doc) return false;
-
-      const pdfPath = this.getPDFPath(pdfAttachment);
-      if (!pdfPath) return false;
-
-      const object = doc.createElement("object");
-      object.style.cssText = `
-        width: 100%;
-        height: 100%;
-        border: none;
-      `;
-      object.data = pdfPath;
-      object.type = "application/pdf";
-
-      // 添加fallback内容
-      const fallback = doc.createElement("p");
-      fallback.style.cssText = `
-        text-align: center;
-        color: #666;
-        padding: 20px;
-      `;
-      fallback.textContent = "PDF预览不可用";
-      object.appendChild(fallback);
-
-      container.appendChild(object);
-
-      // 等待一段时间检查是否加载成功
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          // 检查object是否有内容
-          if (object.clientHeight > fallback.clientHeight) {
-            ztoolkit.log("PDF loaded with object tag");
-            resolve(true);
-          } else {
-            if (object.parentNode) {
-              object.parentNode.removeChild(object);
-            }
-            resolve(false);
-          }
-        }, 1500);
-      });
-    } catch (error) {
-      ztoolkit.log("Error with object method:", error);
-      return false;
-    }
-  }
 
   /**
    * 显示PDF信息（当无法直接预览时）
@@ -1818,43 +1689,6 @@ export class QuickPreview {
     }
   }
 
-  /**
-   * 获取PDF文件路径
-   */
-  private static getPDFPath(pdfAttachment: Zotero.Item): string | null {
-    try {
-      // 尝试获取PDF文件路径
-      if (pdfAttachment.isLinkedFileAttachment()) {
-        // 链接文件附件，获取文件路径
-        const filePath = pdfAttachment.getFilePath();
-        if (filePath) {
-          const fileURI = Zotero.File.pathToFileURI(filePath);
-          ztoolkit.log("PDF file URI (linked):", fileURI);
-          return fileURI;
-        }
-      } else if (pdfAttachment.isStoredFileAttachment()) {
-        // 存储文件附件，使用文件名构建路径
-        const filename = pdfAttachment.attachmentFilename;
-        if (filename) {
-          // 构建Zotero存储路径
-          const storagePath =
-            Zotero.Attachments.getStorageDirectory(pdfAttachment);
-          if (storagePath) {
-            const pathSep = Zotero.isWin ? "\\" : "/";
-            const filePath = Zotero.File.pathToFileURI(
-              storagePath.path + pathSep + filename,
-            );
-            ztoolkit.log("PDF file URI (stored):", filePath);
-            return filePath;
-          }
-        }
-      }
-      return null;
-    } catch (error) {
-      ztoolkit.log("Error getting PDF path:", error);
-      return null;
-    }
-  }
 
   /**
    * 创建错误信息显示
@@ -2108,13 +1942,22 @@ export class QuickPreview {
    */
   static closePreview() {
     try {
+      // 清理 PDF iframe
+      if (this.pdfIframe) {
+        try {
+          if (this.pdfIframe.parentNode) {
+            this.pdfIframe.parentNode.removeChild(this.pdfIframe);
+          }
+        } catch { /* ignore */ }
+        this.pdfIframe = null;
+      }
+
       if (this.previewOverlay && this.previewOverlay.parentNode) {
         this.previewOverlay.parentNode.removeChild(this.previewOverlay);
         ztoolkit.log("Preview overlay removed successfully");
       }
       this.previewOverlay = null;
       this.currentItem = null;
-      // 重置编辑状态
       this.isEditMode = false;
       this.editedData = {};
       this.tagsExpanded = false;

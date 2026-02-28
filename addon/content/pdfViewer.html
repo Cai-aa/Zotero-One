@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #525659;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+#toolbar {
+  display: flex;
+  align-items: center;
+  padding: 5px 10px;
+  background: #f0f0f0;
+  border-bottom: 1px solid #ccc;
+  gap: 6px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+#toolbar button {
+  background: #fff;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  padding: 3px 10px;
+  cursor: pointer;
+  font-size: 12px;
+  color: #333;
+  white-space: nowrap;
+}
+#toolbar button:hover { background: #e2e2e2; }
+#toolbar button.active { background: #4a90d9; color: #fff; border-color: #3a7bc8; }
+.tb-sep { color: #ccc; font-size: 14px; }
+.tb-label { font-size: 12px; color: #555; }
+#page-info { font-size: 12px; color: #444; }
+#scale-info { font-size: 11px; color: #666; min-width: 36px; text-align: center; }
+#page-input, #range-input {
+  text-align: center;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+#page-input { width: 38px; }
+#range-input { width: 100px; }
+#viewer {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  scroll-behavior: smooth;
+}
+.page-wrapper {
+  position: relative;
+  margin-bottom: 12px;
+  cursor: default;
+}
+.page-wrapper canvas {
+  display: block;
+  box-shadow: 0 1px 8px rgba(0,0,0,0.35);
+  background: white;
+}
+.page-wrapper.selected canvas {
+  outline: 3px solid #4a90d9;
+  outline-offset: 2px;
+}
+.page-label {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0,0.5);
+  color: #fff;
+  font-size: 11px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  pointer-events: none;
+}
+.page-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 2px solid rgba(255,255,255,0.8);
+  background: rgba(0,0,0,0.25);
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  color: #fff;
+  z-index: 2;
+}
+.page-check:hover { background: rgba(0,0,0,0.4); }
+.page-wrapper.selected .page-check { background: #4a90d9; border-color: #4a90d9; }
+body.select-mode .page-check { display: flex; }
+body.select-mode .page-wrapper { cursor: pointer; }
+
+#extract-panel {
+  display: none;
+  position: fixed;
+  bottom: 0; left: 0; right: 0;
+  background: #fff;
+  border-top: 2px solid #4a90d9;
+  padding: 12px 20px;
+  box-shadow: 0 -4px 16px rgba(0,0,0,0.2);
+  z-index: 20;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+#extract-panel label { cursor: pointer; }
+#extract-panel button {
+  background: #4a90d9;
+  color: #fff;
+  border: none;
+  border-radius: 4px;
+  padding: 6px 18px;
+  cursor: pointer;
+  font-size: 13px;
+}
+#extract-panel button:hover { background: #3a7bc8; }
+#extract-panel button.secondary {
+  background: #fff;
+  color: #333;
+  border: 1px solid #bbb;
+}
+#extract-panel button.secondary:hover { background: #eee; }
+#toast {
+  display: none;
+  position: fixed;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(0,0,0,0.8);
+  color: #fff;
+  padding: 16px 28px;
+  border-radius: 8px;
+  font-size: 14px;
+  z-index: 30;
+  text-align: center;
+  white-space: pre-wrap;
+  max-width: 80%;
+}
+#toast.error { background: rgba(200,30,30,0.9); }
+
+#status {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 16px;
+  color: #fff;
+  text-align: center;
+  white-space: pre-wrap;
+  max-width: 80%;
+  background: rgba(0,0,0,0.5);
+  padding: 16px 24px;
+  border-radius: 8px;
+  z-index: 10;
+}
+#status.error { background: rgba(200,30,30,0.8); }
+</style>
+</head>
+<body>
+<div id="toolbar" style="display:none;">
+  <button id="zoom-out-btn">&#8722;</button>
+  <span id="scale-info"></span>
+  <button id="zoom-in-btn">+</button>
+  <span class="tb-sep">|</span>
+  <span class="tb-label">页</span>
+  <input id="page-input" type="text" value="1">
+  <span id="page-info"></span>
+  <span class="tb-sep">|</span>
+  <button id="select-mode-btn">选择页面</button>
+  <input id="range-input" type="text" placeholder="如 1-3,5" title="输入页码范围后按回车选中" style="display:none;">
+  <button id="extract-btn" style="display:none;">提取</button>
+</div>
+
+<div id="viewer">
+  <div id="status">初始化中...</div>
+</div>
+
+<div id="extract-panel">
+  <span>已选 <strong id="sel-count">0</strong> 页</span>
+  <span class="tb-sep">|</span>
+  <label><input type="radio" name="mode" value="merge" checked> 合并为一个 PDF</label>
+  <label><input type="radio" name="mode" value="separate"> 每页单独保存</label>
+  <span class="tb-sep">|</span>
+  <button id="do-extract-btn">保存到默认文件夹</button>
+  <button id="do-extract-pick-btn" class="secondary">选择位置...</button>
+  <button id="cancel-extract-btn" class="secondary">取消</button>
+</div>
+
+<div id="toast"></div>
+
+<script>
+/* ===== State ===== */
+var _pdfjsLib = null;
+var _pdfDoc = null;
+var _pdfRawData = null;
+var _scale = 1.2;
+var _wrappers = [];
+var _rendering = false;
+var _viewer = document.getElementById("viewer");
+var _selectMode = false;
+var _selectedPages = new Set();
+var _filePath = "";
+var _fileName = "";
+
+/* ===== Status / Toast ===== */
+function setStatus(msg, isError) {
+  var el = document.getElementById("status");
+  el.style.display = "block";
+  el.textContent = msg;
+  el.className = isError ? "error" : "";
+}
+function hideStatus() {
+  document.getElementById("status").style.display = "none";
+  document.getElementById("toolbar").style.display = "flex";
+}
+function showToast(msg, isError, duration) {
+  var el = document.getElementById("toast");
+  el.textContent = msg;
+  el.className = isError ? "error" : "";
+  el.style.display = "block";
+  setTimeout(function() { el.style.display = "none"; }, duration || 3000);
+}
+
+/* ===== Scale / Page Info ===== */
+function updateScaleInfo() {
+  document.getElementById("scale-info").textContent = Math.round(_scale * 100) + "%";
+  document.getElementById("page-info").textContent = "/ " + _pdfDoc.numPages;
+}
+
+/* ===== Render ===== */
+function renderPage(pageNum, canvas) {
+  return _pdfDoc.getPage(pageNum).then(function(page) {
+    var dpr = window.devicePixelRatio || 1;
+    var vp = page.getViewport({ scale: _scale });
+    canvas.width = Math.floor(vp.width * dpr);
+    canvas.height = Math.floor(vp.height * dpr);
+    canvas.style.width = Math.floor(vp.width) + "px";
+    canvas.style.height = Math.floor(vp.height) + "px";
+    canvas.dataset.page = pageNum;
+    var ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    return page.render({ canvasContext: ctx, viewport: vp }).promise;
+  });
+}
+
+function renderAllPages() {
+  if (!_pdfDoc || _rendering) return;
+  _rendering = true;
+  setStatus("正在渲染 " + _pdfDoc.numPages + " 页...", false);
+
+  var fragment = document.createDocumentFragment();
+  _wrappers = [];
+  var chain = Promise.resolve();
+
+  for (var i = 1; i <= _pdfDoc.numPages; i++) {
+    (function(num) {
+      var wrapper = document.createElement("div");
+      wrapper.className = "page-wrapper";
+      wrapper.dataset.page = num;
+
+      var canvas = document.createElement("canvas");
+      wrapper.appendChild(canvas);
+
+      var label = document.createElement("div");
+      label.className = "page-label";
+      label.textContent = num;
+      wrapper.appendChild(label);
+
+      var check = document.createElement("div");
+      check.className = "page-check";
+      check.textContent = "✓";
+      wrapper.appendChild(check);
+
+      if (_selectedPages.has(num)) wrapper.classList.add("selected");
+
+      wrapper.addEventListener("click", function(e) {
+        if (!_selectMode) return;
+        e.preventDefault();
+        togglePageSelection(num);
+      });
+
+      _wrappers.push(wrapper);
+      fragment.appendChild(wrapper);
+      chain = chain.then(function() { return renderPage(num, canvas); });
+    })(i);
+  }
+
+  chain.then(function() {
+    var old = _viewer.querySelectorAll(".page-wrapper");
+    for (var j = 0; j < old.length; j++) old[j].remove();
+    _viewer.appendChild(fragment);
+    hideStatus();
+    updateScaleInfo();
+    _rendering = false;
+    updateCurrentPage();
+  }).catch(function(e) {
+    setStatus("渲染失败: " + (e.message || e), true);
+    _rendering = false;
+  });
+}
+
+function rerender() {
+  if (!_pdfDoc) return;
+  var scrollRatio = _viewer.scrollTop / (_viewer.scrollHeight || 1);
+  renderAllPages();
+  var waitRender = setInterval(function() {
+    if (!_rendering) {
+      clearInterval(waitRender);
+      _viewer.scrollTop = scrollRatio * _viewer.scrollHeight;
+    }
+  }, 50);
+}
+
+/* ===== Navigation ===== */
+function updateCurrentPage() {
+  if (!_wrappers.length) return;
+  var viewerRect = _viewer.getBoundingClientRect();
+  var mid = viewerRect.top + viewerRect.height * 0.3;
+  var cur = 1;
+  for (var i = 0; i < _wrappers.length; i++) {
+    var r = _wrappers[i].getBoundingClientRect();
+    if (r.top <= mid && r.bottom > mid) { cur = i + 1; break; }
+    if (r.top > mid) { cur = Math.max(1, i); break; }
+    cur = i + 1;
+  }
+  document.getElementById("page-input").value = cur;
+}
+
+function goToPage(num) {
+  num = Math.max(1, Math.min(_pdfDoc.numPages, num));
+  if (_wrappers[num - 1]) {
+    _wrappers[num - 1].scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+/* ===== Selection ===== */
+function togglePageSelection(num) {
+  if (_selectedPages.has(num)) {
+    _selectedPages.delete(num);
+  } else {
+    _selectedPages.add(num);
+  }
+  syncSelectionUI();
+}
+
+function syncSelectionUI() {
+  for (var i = 0; i < _wrappers.length; i++) {
+    var pg = parseInt(_wrappers[i].dataset.page, 10);
+    if (_selectedPages.has(pg)) {
+      _wrappers[i].classList.add("selected");
+    } else {
+      _wrappers[i].classList.remove("selected");
+    }
+  }
+  document.getElementById("sel-count").textContent = _selectedPages.size;
+  var rangeInput = document.getElementById("range-input");
+  rangeInput.value = selectionToRangeString();
+  var panel = document.getElementById("extract-panel");
+  panel.style.display = (_selectMode && _selectedPages.size > 0) ? "flex" : "none";
+}
+
+function selectionToRangeString() {
+  var arr = Array.from(_selectedPages).sort(function(a, b) { return a - b; });
+  if (!arr.length) return "";
+  var parts = [];
+  var start = arr[0], end = arr[0];
+  for (var i = 1; i < arr.length; i++) {
+    if (arr[i] === end + 1) { end = arr[i]; }
+    else { parts.push(start === end ? "" + start : start + "-" + end); start = end = arr[i]; }
+  }
+  parts.push(start === end ? "" + start : start + "-" + end);
+  return parts.join(",");
+}
+
+function parsePageRange(str) {
+  var result = new Set();
+  if (!str || !str.trim()) return result;
+  var parts = str.split(",");
+  for (var i = 0; i < parts.length; i++) {
+    var p = parts[i].trim();
+    if (!p) continue;
+    var m = p.match(/^(\d+)\s*-\s*(\d+)$/);
+    if (m) {
+      var a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+      for (var j = Math.min(a, b); j <= Math.max(a, b); j++) {
+        if (j >= 1 && j <= _pdfDoc.numPages) result.add(j);
+      }
+    } else {
+      var n = parseInt(p, 10);
+      if (!isNaN(n) && n >= 1 && n <= _pdfDoc.numPages) result.add(n);
+    }
+  }
+  return result;
+}
+
+function enterSelectMode() {
+  _selectMode = true;
+  document.body.classList.add("select-mode");
+  document.getElementById("select-mode-btn").classList.add("active");
+  document.getElementById("select-mode-btn").textContent = "退出选择";
+  document.getElementById("range-input").style.display = "";
+  document.getElementById("extract-btn").style.display = "";
+  syncSelectionUI();
+}
+
+function exitSelectMode() {
+  _selectMode = false;
+  _selectedPages.clear();
+  document.body.classList.remove("select-mode");
+  document.getElementById("select-mode-btn").classList.remove("active");
+  document.getElementById("select-mode-btn").textContent = "选择页面";
+  document.getElementById("range-input").style.display = "none";
+  document.getElementById("extract-btn").style.display = "none";
+  document.getElementById("extract-panel").style.display = "none";
+  syncSelectionUI();
+}
+
+/* ===== Extraction ===== */
+function pickFolder() {
+  return new Promise(function(resolve) {
+    try {
+      var fp = Components.classes["@mozilla.org/filepicker;1"]
+        .createInstance(Components.interfaces.nsIFilePicker);
+      fp.init(window.browsingContext, "选择保存位置", Components.interfaces.nsIFilePicker.modeGetFolder);
+      fp.open(function(rv) {
+        if (rv === Components.interfaces.nsIFilePicker.returnOK || rv === Components.interfaces.nsIFilePicker.returnReplace) {
+          resolve(fp.file.path);
+        } else {
+          resolve(null);
+        }
+      });
+    } catch (e) {
+      try {
+        var fp2 = Components.classes["@mozilla.org/filepicker;1"]
+          .createInstance(Components.interfaces.nsIFilePicker);
+        fp2.init(window, "选择保存位置", Components.interfaces.nsIFilePicker.modeGetFolder);
+        fp2.open(function(rv) {
+          if (rv === Components.interfaces.nsIFilePicker.returnOK) {
+            resolve(fp2.file.path);
+          } else {
+            resolve(null);
+          }
+        });
+      } catch (e2) {
+        resolve(prompt("请输入保存文件夹的完整路径："));
+      }
+    }
+  });
+}
+
+function getDefaultFolder() {
+  try {
+    var prefKey = "extensions.zotero.zotero-one.extractDefaultFolder";
+    return Components.classes["@mozilla.org/preferences-service;1"]
+      .getService(Components.interfaces.nsIPrefBranch)
+      .getCharPref(prefKey);
+  } catch (e) {
+    return "";
+  }
+}
+
+function pathSep() {
+  return _filePath.indexOf("\\") >= 0 ? "\\" : "/";
+}
+
+function baseName() {
+  var sep = pathSep();
+  var name = _filePath.substring(_filePath.lastIndexOf(sep) + 1);
+  return name.replace(/\.pdf$/i, "");
+}
+
+async function doExtract(folderPath) {
+  if (!folderPath) { showToast("未选择保存位置", true); return; }
+  if (!_selectedPages.size) { showToast("未选择任何页面", true); return; }
+
+  var sorted = Array.from(_selectedPages).sort(function(a, b) { return a - b; });
+  var mode = document.querySelector('input[name="mode"]:checked').value;
+  var base = baseName();
+  var sep = pathSep();
+
+  showToast("正在提取...", false, 30000);
+
+  try {
+    var pdfLib = await import("./lib/pdf-lib.min.mjs");
+    var PDFDocument = pdfLib.PDFDocument;
+    var srcDoc = await PDFDocument.load(_pdfRawData);
+
+    if (mode === "merge") {
+      var newDoc = await PDFDocument.create();
+      var indices = sorted.map(function(p) { return p - 1; });
+      var copiedPages = await newDoc.copyPages(srcDoc, indices);
+      for (var i = 0; i < copiedPages.length; i++) {
+        newDoc.addPage(copiedPages[i]);
+      }
+      var bytes = await newDoc.save();
+      var rangeStr = selectionToRangeString().replace(/,/g, "_");
+      var outPath = folderPath + sep + base + "_p" + rangeStr + ".pdf";
+      await IOUtils.write(outPath, bytes);
+      showToast("已保存:\n" + outPath, false, 4000);
+    } else {
+      var paths = [];
+      for (var j = 0; j < sorted.length; j++) {
+        var singleDoc = await PDFDocument.create();
+        var copied = await singleDoc.copyPages(srcDoc, [sorted[j] - 1]);
+        singleDoc.addPage(copied[0]);
+        var singleBytes = await singleDoc.save();
+        var singlePath = folderPath + sep + base + "_p" + sorted[j] + ".pdf";
+        await IOUtils.write(singlePath, singleBytes);
+        paths.push(singlePath);
+      }
+      showToast("已保存 " + paths.length + " 个文件到:\n" + folderPath, false, 4000);
+    }
+  } catch (e) {
+    showToast("提取失败:\n" + (e.message || e), true, 5000);
+  }
+}
+
+/* ===== Event Listeners ===== */
+_viewer.addEventListener("scroll", function() {
+  if (_wrappers.length) updateCurrentPage();
+});
+
+document.getElementById("page-input").addEventListener("keydown", function(e) {
+  if (e.key === "Enter") {
+    var num = parseInt(this.value, 10);
+    if (!isNaN(num)) goToPage(num);
+  }
+});
+
+document.getElementById("zoom-out-btn").addEventListener("click", function() {
+  _scale = Math.max(0.5, _scale - 0.2);
+  rerender();
+});
+document.getElementById("zoom-in-btn").addEventListener("click", function() {
+  _scale = Math.min(5, _scale + 0.2);
+  rerender();
+});
+
+document.getElementById("select-mode-btn").addEventListener("click", function() {
+  if (_selectMode) exitSelectMode(); else enterSelectMode();
+});
+
+document.getElementById("range-input").addEventListener("keydown", function(e) {
+  if (e.key === "Enter") {
+    _selectedPages = parsePageRange(this.value);
+    syncSelectionUI();
+  }
+});
+
+document.getElementById("extract-btn").addEventListener("click", function() {
+  if (!_selectedPages.size) { showToast("请先选择页面", true); return; }
+  document.getElementById("extract-panel").style.display = "flex";
+});
+
+document.getElementById("do-extract-btn").addEventListener("click", function() {
+  var folder = getDefaultFolder();
+  if (!folder) {
+    pickFolder().then(function(f) { if (f) doExtract(f); });
+  } else {
+    doExtract(folder);
+  }
+});
+
+document.getElementById("do-extract-pick-btn").addEventListener("click", function() {
+  pickFolder().then(function(f) { if (f) doExtract(f); });
+});
+
+document.getElementById("cancel-extract-btn").addEventListener("click", function() {
+  document.getElementById("extract-panel").style.display = "none";
+});
+
+/* ===== Init ===== */
+setStatus("正在加载 pdf.js...", false);
+import("./lib/pdf.min.mjs").then(function(mod) {
+  _pdfjsLib = mod;
+  var workerURL = new URL("./lib/pdf.worker.min.mjs", document.baseURI).href;
+  _pdfjsLib.GlobalWorkerOptions.workerSrc = workerURL;
+
+  var params = new URLSearchParams(window.location.search);
+  _filePath = params.get("path") || "";
+  _fileName = _filePath ? baseName() : "";
+
+  if (_filePath) {
+    setStatus("正在读取文件...", false);
+    IOUtils.read(_filePath).then(function(data) {
+      _pdfRawData = data.buffer ? new Uint8Array(data) : data;
+      setStatus("正在解析 PDF...", false);
+      return _pdfjsLib.getDocument({ data: data, cMapPacked: true }).promise;
+    }).then(function(doc) {
+      _pdfDoc = doc;
+      renderAllPages();
+    }).catch(function(e) {
+      setStatus("加载失败:\n" + (e.message || e), true);
+    });
+  } else {
+    setStatus("未提供文件路径", true);
+  }
+}).catch(function(e) {
+  setStatus("pdf.js 加载失败:\n" + (e.message || e), true);
+});
+</script>
+</body>
+</html>
