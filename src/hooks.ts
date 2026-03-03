@@ -9,6 +9,7 @@ import { getString, initLocale } from "./utils/locale";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { createZToolkit } from "./utils/ztoolkit";
 import { ItemNumberingFactory } from "./modules/itemNumbering";
+import { ItemCheckboxFactory } from "./modules/itemCheckbox";
 import { QuickPreview } from "./modules/quickPreview";
 
 async function onStartup() {
@@ -41,6 +42,17 @@ async function onStartup() {
     ItemNumberingFactory.checkAndRestoreColumn();
   } catch (error) {
     ztoolkit.log("Error initializing item numbering:", error);
+  }
+
+  // Initialize item checkbox column
+  try {
+    setTimeout(async () => {
+      await ItemCheckboxFactory.registerCheckboxColumn();
+      ItemCheckboxFactory.registerContextMenu();
+      ztoolkit.log("Item checkbox column initialized successfully");
+    }, 2500);
+  } catch (error) {
+    ztoolkit.log("Error initializing item checkbox:", error);
   }
 
   // Initialize Quick Preview functionality

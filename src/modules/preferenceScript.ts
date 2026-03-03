@@ -1,5 +1,6 @@
 import { config } from "../../package.json";
 import { getString } from "../utils/locale";
+import { getPref, setPref } from "../utils/prefs";
 
 export async function registerPrefsScripts(_window: Window) {
   // This function is called when the prefs window is opened
@@ -107,10 +108,11 @@ async function updatePrefsUI() {
 }
 
 function bindPrefEvents() {
-  addon.data
-    .prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-enable`,
-    )
+  const doc = addon.data.prefs!.window.document;
+  if (!doc) return;
+
+  doc
+    .querySelector(`#zotero-prefpane-${config.addonRef}-enable`)
     ?.addEventListener("command", (e: Event) => {
       ztoolkit.log(e);
       addon.data.prefs!.window.alert(
@@ -118,14 +120,74 @@ function bindPrefEvents() {
       );
     });
 
-  addon.data
-    .prefs!.window.document?.querySelector(
-      `#zotero-prefpane-${config.addonRef}-input`,
-    )
+  doc
+    .querySelector(`#zotero-prefpane-${config.addonRef}-input`)
     ?.addEventListener("change", (e: Event) => {
       ztoolkit.log(e);
       addon.data.prefs!.window.alert(
         `Successfully changed to ${(e.target as HTMLInputElement).value}!`,
       );
     });
+
+  const folderInput = doc.querySelector(
+    `#zotero-prefpane-${config.addonRef}-extractFolder`,
+  ) as HTMLInputElement | null;
+
+  // Sync input display with current preference value on load
+  if (folderInput) {
+    const current = getPref("extractDefaultFolder") || "";
+    folderInput.value = current;
+
+    folderInput.addEventListener("change", () => {
+      setPref("extractDefaultFolder", folderInput.value.trim());
+    });
+  }
+
+  doc
+    .querySelector(`#zotero-prefpane-${config.addonRef}-extractFolderBtn`)
+    ?.addEventListener("command", () => {
+      pickExtractFolder(folderInput);
+    });
+
+  doc
+    .querySelector(`#zotero-prefpane-${config.addonRef}-extractFolderClearBtn`)
+    ?.addEventListener("command", () => {
+      if (folderInput) {
+        folderInput.value = "";
+      }
+      setPref("extractDefaultFolder", "");
+    });
+}
+
+function pickExtractFolder(folderInput: HTMLInputElement | null) {
+  try {
+    const win = addon.data.prefs?.window;
+    if (!win) return;
+
+    const Cc = (ztoolkit.getGlobal("Components") as any).classes;
+    const Ci = (ztoolkit.getGlobal("Components") as any).interfaces;
+
+    const fp = Cc["@mozilla.org/filepicker;1"].createInstance(
+      Ci.nsIFilePicker,
+    );
+    fp.init(
+      (win as any).browsingContext ?? win,
+      "选择默认提取文件夹",
+      Ci.nsIFilePicker.modeGetFolder,
+    );
+
+    fp.open((rv: number) => {
+      if (rv === Ci.nsIFilePicker.returnOK && fp.file) {
+        const path = fp.file.path;
+        if (folderInput) {
+          folderInput.value = path;
+          folderInput.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        setPref("extractDefaultFolder", path);
+      }
+    });
+  } catch (e) {
+    ztoolkit.log("pickExtractFolder error:", e);
+    addon.data.prefs?.window.alert?.(`选择文件夹失败: ${e}`);
+  }
 }

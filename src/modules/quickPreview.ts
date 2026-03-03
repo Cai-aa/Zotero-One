@@ -1,4 +1,5 @@
 import { getString } from "../utils/locale";
+import { getPref } from "../utils/prefs";
 
 export class QuickPreview {
   private static instance: QuickPreview | null = null;
@@ -234,7 +235,6 @@ export class QuickPreview {
   static async showPreview(item: Zotero.Item) {
     try {
       ztoolkit.log("showPreview called with item:", item);
-      // 如果已有预览窗口打开，先关闭
       if (this.previewOverlay) {
         ztoolkit.log("Closing existing preview overlay");
         this.closePreview();
@@ -242,8 +242,15 @@ export class QuickPreview {
 
       this.currentItem = item;
 
-      // 创建预览覆盖层
-      ztoolkit.log("Creating preview overlay...");
+      const mode = getPref("previewMode") || "info";
+      if (mode === "pdf") {
+        const hasPDF = this.getFirstPDFAttachment(item) !== null;
+        this.isPDFMode = hasPDF;
+      } else {
+        this.isPDFMode = false;
+      }
+
+      ztoolkit.log("Creating preview overlay, isPDFMode:", this.isPDFMode);
       await this.createPreviewOverlay(item);
     } catch (error) {
       ztoolkit.log("Error showing preview:", error);
