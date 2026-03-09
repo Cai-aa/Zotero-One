@@ -11,6 +11,7 @@ import { createZToolkit } from "./utils/ztoolkit";
 import { ItemNumberingFactory } from "./modules/itemNumbering";
 import { ItemCheckboxFactory } from "./modules/itemCheckbox";
 import { QuickPreview } from "./modules/quickPreview";
+import { ReaderToolbar } from "./modules/readerToolbar";
 
 async function onStartup() {
   await Promise.all([
@@ -58,10 +59,17 @@ async function onStartup() {
   // Initialize Quick Preview functionality
   try {
     QuickPreview.initialize();
-    QuickPreview.enableDebugMode(); // Enable debug methods
+    QuickPreview.enableDebugMode();
     ztoolkit.log("Quick Preview functionality initialized successfully");
   } catch (error) {
     ztoolkit.log("Error initializing Quick Preview:", error);
+  }
+
+  // Initialize Reader Toolbar injection (dual-page button)
+  try {
+    ReaderToolbar.initialize();
+  } catch (error) {
+    ztoolkit.log("Error initializing ReaderToolbar:", error);
   }
 
   UIExampleFactory.registerItemPaneSection();
@@ -106,6 +114,39 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
   UIExampleFactory.registerRightClickMenuPopup(win);
 
   UIExampleFactory.registerWindowMenuWithSeparator();
+
+  ztoolkit.Menu.register("item", {
+    tag: "menuitem",
+    label: "双页阅读",
+    commandListener: async () => {
+      const pane = Zotero.getActiveZoteroPane();
+      const items = pane?.getSelectedItems() || [];
+      for (const item of items) {
+        if (item.isRegularItem()) {
+          const attachmentIDs = item.getAttachments();
+          for (const aid of attachmentIDs) {
+            const att = await Zotero.Items.getAsync(aid);
+            if (att?.isPDFAttachment()) {
+              QuickPreview.openPDFViewerInTab(att);
+              return;
+            }
+          }
+        } else if (item.isPDFAttachment()) {
+          QuickPreview.openPDFViewerInTab(item);
+          return;
+        }
+      }
+    },
+    getVisibility: (_elem: any, _ev: any) => {
+      const pane = Zotero.getActiveZoteroPane();
+      const items = pane?.getSelectedItems() || [];
+      if (items.length !== 1) return false;
+      const item = items[0];
+      if (item.isPDFAttachment()) return true;
+      if (item.isRegularItem() && item.getAttachments().length > 0) return true;
+      return false;
+    },
+  });
 
   PromptExampleFactory.registerNormalCommandExample();
 
@@ -250,6 +291,12 @@ function onShutdown(): void {
     ztoolkit.log("Error during Quick Preview cleanup:", error);
   }
 
+  try {
+    ReaderToolbar.cleanup();
+  } catch {
+    // silent
+  }
+
   // Remove addon object
   addon.data.alive = false;
   // @ts-ignore - Plugin instance is not typed
@@ -274,6 +321,7 @@ async function onNotify(
     extraData[ids[0]].type == "reader"
   ) {
     BasicExampleFactory.exampleNotifierCallback();
+    ReaderToolbar.onReaderTabSelect();
   }
 
   // Handle item changes for numbering

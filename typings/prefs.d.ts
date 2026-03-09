@@ -11,6 +11,7 @@ declare namespace _ZoteroTypes {
       "input": string;
       "extractDefaultFolder": string;
       "previewMode": string;
+      "buttonBarPosition": string;
     };
   }
 }

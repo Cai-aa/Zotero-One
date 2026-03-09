@@ -297,6 +297,9 @@ export class QuickPreview {
       backdrop-filter: blur(5px);
     `;
 
+    const barPosition = (getPref("buttonBarPosition") as string) || "side";
+    const isSide = barPosition === "side";
+
     // 创建预览容器
     const container = doc.createElement("div");
     container.style.cssText = `
@@ -308,7 +311,7 @@ export class QuickPreview {
       border-radius: 12px;
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
       display: flex;
-      flex-direction: column;
+      flex-direction: ${isSide ? "row" : "column"};
       overflow: hidden;
       position: relative;
       user-select: text;
@@ -320,25 +323,30 @@ export class QuickPreview {
     // 设置tabIndex以便可以接收键盘事件
     container.tabIndex = 0;
 
-    // 创建标题栏
-    const titleBar = this.createTitleBar(doc, item);
-    container.appendChild(titleBar);
+    const buttonBar = this.createButtonBar(doc, item, isSide);
 
-    // 创建内容区域 - 只显示文献信息
+    // 创建内容区域
     const contentArea = doc.createElement("div");
     contentArea.className = "content-area";
     contentArea.style.cssText = `
       flex: 1;
       display: flex;
+      flex-direction: column;
       overflow: hidden;
       background: white;
+      border-radius: ${isSide ? "12px 0 0 12px" : "0"};
     `;
 
-    // 内容区域按当前模式渲染（文献信息 / PDF预览）
     const itemInfo = this.createItemInfoPanel(doc, item);
     contentArea.appendChild(itemInfo);
 
-    container.appendChild(contentArea);
+    if (isSide) {
+      container.appendChild(contentArea);
+      container.appendChild(buttonBar);
+    } else {
+      container.appendChild(buttonBar);
+      container.appendChild(contentArea);
+    }
     this.previewOverlay.appendChild(container);
 
     // 添加键盘事件处理
@@ -396,35 +404,43 @@ export class QuickPreview {
   }
 
   /**
-   * 创建标题栏
+   * 创建按钮栏（支持顶部水平 / 右侧垂直两种布局）
    */
-  private static createTitleBar(doc: Document, item: Zotero.Item): HTMLElement {
-    const titleBar = doc.createElement("div");
-    titleBar.style.cssText = `
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 16px 20px;
-      background: #fff;
-      border-bottom: 1px solid #e0e0e0;
-      min-height: 24px;
-      border-radius: 12px 12px 0 0;
-    `;
+  private static createButtonBar(
+    doc: Document,
+    item: Zotero.Item,
+    isSide: boolean,
+  ): HTMLElement {
+    const bar = doc.createElement("div");
+    if (isSide) {
+      bar.style.cssText = `
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 10px 6px;
+        background: #f5f5f5;
+        border-left: 1px solid #e0e0e0;
+        border-radius: 0 12px 12px 0;
+        gap: 6px;
+        flex-shrink: 0;
+        width: 38px;
+      `;
+    } else {
+      bar.style.cssText = `
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        padding: 10px 14px;
+        background: #f5f5f5;
+        border-bottom: 1px solid #e0e0e0;
+        border-radius: 12px 12px 0 0;
+        gap: 8px;
+        flex-shrink: 0;
+        min-height: 24px;
+      `;
+    }
 
-    // 空的标题区域（保持布局但不显示标题）
-    const titleText = doc.createElement("div");
-    titleText.style.cssText = `
-      flex: 1;
-    `;
-
-    // 按钮容器
-    const buttonContainer = doc.createElement("div");
-    buttonContainer.style.cssText = `
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    `;
+    const buttonContainer = bar;
 
     // PDF预览按钮 - 只有当PDF附件存在时才显示
     let pdfButton: HTMLElement | null = null;
@@ -445,7 +461,6 @@ export class QuickPreview {
         display: flex;
         align-items: center;
         justify-content: center;
-        margin-right: 4px;
       `;
       pdfButton.title = this.isPDFMode ? "Show Info" : "Show PDF";
 
@@ -491,7 +506,6 @@ export class QuickPreview {
         display: flex;
         align-items: center;
         justify-content: center;
-        margin-right: 4px;
       `;
       urlButton.title = "Open URL";
 
@@ -566,7 +580,46 @@ export class QuickPreview {
       editButton.style.backgroundColor = "#4caf50";
     });
 
-    // 在Zotero标签页打开按钮
+    // 双页阅读按钮 — 在 Zotero 标签页中用自定义查看器打开
+    let dualReadButton: HTMLButtonElement | null = null;
+    const pdfAttachmentForBtn = this.getFirstPDFAttachment(item);
+    if (pdfAttachmentForBtn) {
+      dualReadButton = doc.createElement("button");
+      dualReadButton.style.cssText = `
+        background: #e67e22;
+        border: none;
+        width: 24px;
+        height: 24px;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      `;
+      dualReadButton.title = "双页阅读（在标签页中打开）";
+      const dualIcon = doc.createElement("span");
+      dualIcon.style.cssText =
+        "font-size: 12px; color: white; line-height: 1;";
+      dualIcon.innerHTML = "📖";
+      dualReadButton.appendChild(dualIcon);
+
+      const pdfItem = pdfAttachmentForBtn;
+      dualReadButton.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.openPDFViewerInTab(pdfItem);
+        this.closePreview();
+      });
+      dualReadButton.addEventListener("mouseenter", () => {
+        dualReadButton!.style.backgroundColor = "#d35400";
+      });
+      dualReadButton.addEventListener("mouseleave", () => {
+        dualReadButton!.style.backgroundColor = "#e67e22";
+      });
+    }
+
+    // 在Zotero标签页打开按钮（与顶部其他按钮同款）
     const openTabButton = doc.createElement("button");
     openTabButton.style.cssText = `
       background: #007acc;
@@ -580,14 +633,15 @@ export class QuickPreview {
       display: flex;
       align-items: center;
       justify-content: center;
+      flex-shrink: 0;
     `;
-    openTabButton.title = "Open in Zotero Tab";
+    openTabButton.title = "在 Zotero 标签页中打开";
 
-    // 添加标签页图标
     const tabIcon = doc.createElement("span");
     tabIcon.style.cssText = `
       font-size: 12px;
       color: white;
+      line-height: 1;
       font-weight: bold;
     `;
     tabIcon.innerHTML = "🗂";
@@ -648,22 +702,31 @@ export class QuickPreview {
       closeButton.style.backgroundColor = "#ff5f56";
     });
 
-    // 添加PDF按钮（如果存在）
+    if (isSide) {
+      buttonContainer.appendChild(closeButton);
+      const sep = doc.createElement("div");
+      sep.style.cssText =
+        "width: 20px; height: 1px; background: #ddd; margin: 2px 0;";
+      buttonContainer.appendChild(sep);
+    }
+
     if (pdfButton) {
       buttonContainer.appendChild(pdfButton);
     }
-    // 添加URL按钮（如果存在）
     if (urlButton) {
       buttonContainer.appendChild(urlButton);
     }
     buttonContainer.appendChild(editButton);
+    if (dualReadButton) {
+      buttonContainer.appendChild(dualReadButton);
+    }
     buttonContainer.appendChild(openTabButton);
-    buttonContainer.appendChild(closeButton);
 
-    titleBar.appendChild(titleText);
-    titleBar.appendChild(buttonContainer);
+    if (!isSide) {
+      buttonContainer.appendChild(closeButton);
+    }
 
-    return titleBar;
+    return bar;
   }
 
   /**
@@ -761,6 +824,59 @@ export class QuickPreview {
       if (pane && typeof pane.selectItem === "function") {
         pane.selectItem(pdfAttachment.id);
       }
+    }
+  }
+
+  /**
+   * 在 Zotero 标签页中用自定义查看器打开 PDF（支持双页、查找、文字选取）
+   */
+  static async openPDFViewerInTab(pdfAttachment: Zotero.Item) {
+    try {
+      const filePath = await this.resolvePDFAttachmentPath(pdfAttachment);
+      if (!filePath) {
+        ztoolkit.log("Cannot open viewer tab: PDF path not found");
+        return;
+      }
+
+      const viewerURL =
+        `chrome://${addon.data.config.addonRef}/content/pdfViewer.html` +
+        `?path=${encodeURIComponent(filePath)}`;
+
+      const title =
+        (pdfAttachment.parentItem?.getField("title") as string) ||
+        (pdfAttachment.getField("title") as string) ||
+        "PDF Viewer";
+      const shortTitle =
+        title.length > 40 ? title.substring(0, 40) + "…" : title;
+
+      const win = Zotero.getMainWindow();
+      if (!win) return;
+
+      const Zotero_Tabs = (win as any).Zotero_Tabs;
+      if (Zotero_Tabs && typeof Zotero_Tabs.add === "function") {
+        const tabId = "zotero-one-viewer-" + Date.now();
+        const tabContainer = win.document.getElementById("tabs-deck");
+
+        const browser = win.document.createXULElement("browser") as any;
+        browser.setAttribute("id", tabId);
+        browser.setAttribute("flex", "1");
+        browser.setAttribute("type", "content");
+        browser.setAttribute("src", viewerURL);
+        tabContainer?.appendChild(browser);
+
+        Zotero_Tabs.add({
+          id: tabId,
+          type: "library",
+          title: "📖 " + shortTitle,
+          select: true,
+        });
+        ztoolkit.log("PDF viewer opened in tab:", viewerURL);
+      } else {
+        win.open(viewerURL, "_blank", "chrome,all,dialog=no");
+        ztoolkit.log("PDF viewer opened in new window (tabs unavailable)");
+      }
+    } catch (error) {
+      ztoolkit.log("Error opening PDF viewer in tab:", error);
     }
   }
 
@@ -1373,6 +1489,9 @@ export class QuickPreview {
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      flex: 1;
+      width: 100%;
+      min-width: 0;
     `
       : `
       ${baseStyle}
@@ -1422,10 +1541,6 @@ export class QuickPreview {
       const pdfAttachment = this.getFirstPDFAttachment(item);
 
       if (pdfAttachment) {
-        // 创建工具栏
-        const toolbar = this.createPDFToolbar(doc, pdfAttachment);
-        pdfContainer.appendChild(toolbar);
-
         // 创建PDF查看器容器
         const viewerContainer = doc.createElement("div");
         viewerContainer.style.cssText = `
@@ -1491,40 +1606,7 @@ export class QuickPreview {
     `;
     nameSpan.textContent = filename;
 
-    // 在Zotero中打开按钮
-    const openInZoteroBtn = doc.createElement("button");
-    openInZoteroBtn.style.cssText = `
-      background: #3498db;
-      border: none;
-      color: white;
-      padding: 4px 8px;
-      border-radius: 3px;
-      cursor: pointer;
-      font-size: 11px;
-      transition: background-color 0.2s;
-    `;
-    openInZoteroBtn.textContent = "在Zotero中打开";
-    openInZoteroBtn.title = "Open PDF in Zotero";
-
-    openInZoteroBtn.addEventListener("click", async () => {
-      try {
-        await this.openPDFInTab(pdfAttachment);
-        this.closePreview();
-      } catch (error) {
-        ztoolkit.log("Error opening PDF in Zotero:", error);
-      }
-    });
-
-    openInZoteroBtn.addEventListener("mouseenter", () => {
-      openInZoteroBtn.style.backgroundColor = "#2980b9";
-    });
-
-    openInZoteroBtn.addEventListener("mouseleave", () => {
-      openInZoteroBtn.style.backgroundColor = "#3498db";
-    });
-
     toolbar.appendChild(nameSpan);
-    toolbar.appendChild(openInZoteroBtn);
 
     return toolbar;
   }
@@ -1543,11 +1625,7 @@ export class QuickPreview {
         return;
       }
 
-      let filePath: string | false = false;
-      try { filePath = pdfAttachment.getFilePath(); } catch { /* */ }
-      if (!filePath) {
-        try { filePath = await pdfAttachment.getFilePathAsync(); } catch { /* */ }
-      }
+      const filePath = await this.resolvePDFAttachmentPath(pdfAttachment);
       if (!filePath) {
         ztoolkit.log("PDF file path not found for attachment:", pdfAttachment.id);
         this.showPDFInfo(container, pdfAttachment);
@@ -1578,6 +1656,37 @@ export class QuickPreview {
       ztoolkit.log("Error loading PDF content:", error);
       this.showPDFInfo(container, pdfAttachment);
     }
+  }
+
+  /**
+   * 解析 PDF 附件的本地文件路径（带重试）
+   */
+  private static async resolvePDFAttachmentPath(
+    pdfAttachment: Zotero.Item,
+  ): Promise<string | null> {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        const asyncPath = await pdfAttachment.getFilePathAsync();
+        if (asyncPath) {
+          return asyncPath;
+        }
+      } catch {
+        // ignore and continue fallback path checks
+      }
+
+      try {
+        const syncPath = pdfAttachment.getFilePath();
+        if (syncPath) {
+          return syncPath;
+        }
+      } catch {
+        // ignore and retry
+      }
+
+      await Zotero.Promise.delay(200);
+    }
+
+    return null;
   }
 
 

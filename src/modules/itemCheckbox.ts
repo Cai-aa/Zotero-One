@@ -99,42 +99,75 @@ export class ItemCheckboxFactory {
       const self = this;
 
       win.document.addEventListener(
-        "click",
+        "mousedown",
         (event: Event) => {
           const me = event as MouseEvent;
-          const target = me.target as HTMLElement;
+          if (me.button !== 0) return;
+
+          const target = me.target as HTMLElement | null;
           if (!target) return;
 
-          // Find the cell with our data attribute (target or ancestor)
+          let itemId: number | null = null;
+
+          // Primary path: click directly hits our rendered checkbox cell.
           const cell =
             target.closest?.("[data-checkbox-item-id]") ??
-            (target.getAttribute?.("data-checkbox-item-id")
-              ? target
-              : null);
-          if (!cell) return;
+            (target.getAttribute?.("data-checkbox-item-id") ? target : null);
+          if (cell) {
+            const itemIdStr = (cell as HTMLElement).getAttribute(
+              "data-checkbox-item-id",
+            );
+            if (itemIdStr) {
+              const parsed = parseInt(itemIdStr, 10);
+              if (!isNaN(parsed)) {
+                itemId = parsed;
+              }
+            }
+          }
 
-          const itemIdStr = (cell as HTMLElement).getAttribute(
-            "data-checkbox-item-id",
-          );
-          if (!itemIdStr) return;
+          // Fallback path: detect checkbox column by mouse position.
+          if (itemId === null) {
+            const pane = Zotero.getActiveZoteroPane();
+            const itemsView = pane?.itemsView as any;
+            const tree = itemsView?.tree;
+            const hit = tree?.getCellAt?.(me.clientX, me.clientY);
+            const row = hit?.row;
+            const col = hit?.col;
+            const isCheckboxColumn =
+              !!col &&
+              (col.id === "zotero-items-column-itemCheckbox" ||
+                col.dataKey === "itemCheckbox" ||
+                col.element?.getAttribute?.("data-key") === "itemCheckbox");
 
-          const itemId = parseInt(itemIdStr, 10);
-          if (isNaN(itemId)) return;
+            if (
+              isCheckboxColumn &&
+              typeof row === "number" &&
+              row >= 0 &&
+              typeof itemsView?.getRow === "function"
+            ) {
+              const rowData = itemsView.getRow(row) as any;
+              if (rowData?.ref?.isRegularItem?.()) {
+                itemId = rowData.ref.id;
+              }
+            }
+          }
+
+          if (itemId === null) return;
 
           const item = Zotero.Items.get(itemId);
           if (!item || !item.isRegularItem()) return;
 
           self.toggleItem(itemId);
 
-          // Prevent Zotero from changing its native row selection
+          // Intercept early to avoid native selection behavior swallowing first click.
           me.stopPropagation();
           me.preventDefault();
         },
-        true, // use capture phase to intercept before Zotero's handlers
+        true, // capture phase to intercept before Zotero's handlers
       );
 
       this.clickHandlerAttached = true;
-      ztoolkit.log("Checkbox click handler attached (capture phase)");
+      ztoolkit.log("Checkbox mousedown handler attached (capture phase)");
     } catch (error) {
       ztoolkit.log("Error attaching checkbox click handler:", error);
     }

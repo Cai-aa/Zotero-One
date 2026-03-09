@@ -1,0 +1,31 @@
+---
+description: 开发任务完成后自动构建并安装 Zotero 插件
+alwaysApply: true
+---
+
+# Zotero 自动构建安装（强制）
+
+在本仓库内，只要完成了任何插件开发改动（新增、修改、删除代码或配置），收尾阶段必须自动执行：
+
+`npm run build:install`
+
+不需要等待用户额外指令，不需要用户说"完成后安装"。
+
+执行后在回复中必须包含：
+- 构建结果（成功或失败）
+- XPI 安装源路径与目标路径
+- 是否已重启 Zotero
+
+如果用户明确要求"不重启 Zotero"，则改为：
+
+`npm run build:install:no-restart`
+
+**重要约束：**
+- 绝对不要修改或删除 Zotero Profile 里的 extensions.json，否则会导致插件从列表中消失
+- 脚本会自动删除 addonStartup.json.lz4 缓存（这是安全的纯缓存文件），强制 Zotero 重新扫描插件
+- Zotero 7/8 首次安装必须由用户手动完成（拖入附加组件页面），脚本只能更新已安装的插件
+- 如果用户反馈"插件不在列表里"，提示用户手动安装一次 `.scaffold/build/zotero-one.xpi`
+
+仅以下情况允许跳过自动构建安装：
+- 用户明确要求"不要执行任何命令"
+- 当前请求仅为讨论/解释/方案，不涉及代码落地

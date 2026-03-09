@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Zotero One is a Zotero plugin that enhances productivity with item numbering and quick preview features. It's built using TypeScript and the Zotero Plugin Toolkit, designed for Zotero 7.
+Zotero One is a Zotero plugin that enhances productivity with item numbering and quick preview features. It's built using TypeScript and the Zotero Plugin Toolkit, compatible with Zotero 7 and 8.
 
 ## Development Commands
 

@@ -5,7 +5,7 @@
         {
           "version": "0.1.0",
           "update_link": "https://github.com/user/zotero-one/releases/download/v0.1.0/zotero-one.xpi",
-          "update_hash": "sha512:3872fb8e8ec6f7b6b24023c7caf0d441bf62541612c350f7551bb596ee4a21cc7b0df548f690397c48ff124c53ef55faaeb68cab697f067f9ed0f766e82b8bc8",
+          "update_hash": "sha512:7611c21bb0f8f0b403b64e044468074ff824e217ad8a025e6b431d8b5c2414863340c3fd00f57590bd503b68ed6577fc0893392cbe67234a595c871aa212b0b1",
           "applications": {
             "zotero": {
               "strict_min_version": "6.999",
