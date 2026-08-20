@@ -1,7 +1,7 @@
 {
   "name": "zotero-one",
   "type": "module",
-  "version": "0.1.0",
+  "version": "1.1.0",
   "description": "Zotero One - Enhanced productivity plugin with item numbering and quick preview features",
   "config": {
     "addonName": "Zotero One",
@@ -12,13 +12,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/user/zotero-one.git"
+    "url": "git+https://github.com/Cai-aa/Zotero-One.git"
   },
-  "author": "Zotero Plugin Developer",
+  "author": "Cai-aa",
   "bugs": {
-    "url": "https://github.com/user/zotero-one/issues"
+    "url": "https://github.com/Cai-aa/Zotero-One/issues"
   },
-  "homepage": "https://github.com/user/zotero-one#readme",
+  "homepage": "https://github.com/Cai-aa/Zotero-One#readme",
   "license": "AGPL-3.0-or-later",
   "scripts": {
     "start": "zotero-plugin serve",
@@ -32,6 +32,7 @@
     "update-deps": "npm update --save"
   },
   "dependencies": {
+    "fabric": "^6.6.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.624",
     "zotero-plugin-toolkit": "^5.0.0-1"
@@ -44,7 +45,7 @@
     "prettier": "^3.5.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.32.1",
-    "zotero-plugin-scaffold": "^0.6.0",
+    "zotero-plugin-scaffold": "^0.8.6",
     "zotero-types": "^4.0.0-beta.10"
   },
   "prettier": {

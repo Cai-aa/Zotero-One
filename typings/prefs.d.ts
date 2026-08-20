@@ -12,6 +12,7 @@ declare namespace _ZoteroTypes {
       "extractDefaultFolder": string;
       "previewMode": string;
       "buttonBarPosition": string;
+      "proLicenseKey": string;
     };
   }
 }

@@ -1661,6 +1661,12 @@ export class QuickPreview {
   /**
    * 解析 PDF 附件的本地文件路径（带重试）
    */
+  static async resolvePDFAttachmentPathPublic(
+    pdfAttachment: Zotero.Item,
+  ): Promise<string | null> {
+    return this.resolvePDFAttachmentPath(pdfAttachment);
+  }
+
   private static async resolvePDFAttachmentPath(
     pdfAttachment: Zotero.Item,
   ): Promise<string | null> {

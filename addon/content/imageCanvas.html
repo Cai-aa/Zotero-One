@@ -1,0 +1,895 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>图片画布</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; background: #1a1a2e; color: #e0e0e0; }
+
+    #toolbar {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 12px; background: #16213e; border-bottom: 1px solid #0f3460;
+      flex-shrink: 0; flex-wrap: wrap; z-index: 10;
+    }
+    .tool-group { display: flex; align-items: center; gap: 3px; }
+    .tool-sep { width: 1px; height: 22px; background: #0f3460; margin: 0 6px; }
+
+    .tool-btn {
+      background: #0f3460; border: 1px solid #1a1a5e; border-radius: 4px;
+      color: #e0e0e0; padding: 3px 9px; font-size: 12px; cursor: pointer;
+      transition: background 0.15s; white-space: nowrap; line-height: 1.5;
+    }
+    .tool-btn:hover { background: #1a3a6e; }
+    .tool-btn.active { background: #e94560; border-color: #e94560; color: #fff; }
+    .tool-btn:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
+
+    #color-pick { width: 28px; height: 24px; border: 1px solid #1a1a5e; border-radius: 4px; background: #0f3460; cursor: pointer; padding: 0; }
+    #brush-width { width: 50px; accent-color: #e94560; }
+
+    #progress-overlay {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; background: rgba(26,26,46,0.95);
+      z-index: 100;
+    }
+    #progress-overlay.hidden { display: none; }
+    #progress-bar-bg {
+      width: 300px; height: 8px; background: #0f3460; border-radius: 4px; overflow: hidden; margin-top: 12px;
+    }
+    #progress-bar { height: 100%; width: 0; background: #e94560; border-radius: 4px; transition: width 0.2s; }
+    #progress-text { font-size: 14px; color: #aaa; margin-top: 8px; }
+
+    #canvas-wrapper {
+      flex: 1; overflow: hidden; position: relative; background: #121225;
+    }
+    #canvas-wrapper canvas { display: block; }
+  </style>
+</head>
+<body style="display:flex;flex-direction:column;">
+  <div id="toolbar">
+    <div class="tool-group">
+      <button class="tool-btn active" id="btn-select" title="选择/移动">选择</button>
+      <button class="tool-btn" id="btn-draw" title="自由画笔">画笔</button>
+      <input type="color" id="color-pick" value="#e94560" title="画笔颜色" style="display:none;">
+      <input type="range" id="brush-width" min="1" max="20" value="3" title="画笔粗细" style="display:none;">
+      <button class="tool-btn" id="btn-text" title="添加文字">文字</button>
+    </div>
+    <div class="tool-sep"></div>
+    <div class="tool-group">
+      <button class="tool-btn" id="btn-front" title="上移一层">上移</button>
+      <button class="tool-btn" id="btn-back" title="下移一层">下移</button>
+      <button class="tool-btn" id="btn-delete" title="删除选中 (Del)">删除</button>
+    </div>
+    <div class="tool-sep"></div>
+    <div class="tool-group">
+      <button class="tool-btn" id="btn-undo" title="撤销 (Ctrl+Z)" disabled>撤销</button>
+      <button class="tool-btn" id="btn-redo" title="重做 (Ctrl+Shift+Z)" disabled>重做</button>
+    </div>
+    <div class="tool-sep"></div>
+    <div class="tool-group">
+      <button class="tool-btn" id="btn-zoom-in" title="放大画布">+</button>
+      <span id="zoom-label" style="font-size:11px;color:#888;min-width:36px;text-align:center;">100%</span>
+      <button class="tool-btn" id="btn-zoom-out" title="缩小画布">−</button>
+      <button class="tool-btn" id="btn-zoom-fit" title="适合窗口">适应</button>
+    </div>
+    <div class="tool-sep"></div>
+    <div class="tool-group">
+      <select id="extract-mode" style="background:#0f3460;color:#e0e0e0;border:1px solid #1a1a5e;border-radius:4px;padding:2px 6px;font-size:12px;cursor:pointer;">
+        <option value="caption" selected>Caption 智能定位</option>
+        <option value="images">嵌入位图</option>
+      </select>
+      <button class="tool-btn" id="btn-re-extract" title="重新提取">重新提取</button>
+    </div>
+    <div class="tool-sep"></div>
+    <div class="tool-group">
+      <button class="tool-btn" id="btn-save" title="保存 (Ctrl+S)">保存</button>
+      <span id="save-status" style="font-size:11px;color:#666;margin-left:4px;"></span>
+    </div>
+  </div>
+
+  <div id="canvas-wrapper">
+    <canvas id="fabric-canvas"></canvas>
+    <div id="progress-overlay">
+      <div style="font-size:18px;font-weight:600;" id="progress-title">正在提取 PDF 图片…</div>
+      <div id="progress-bar-bg"><div id="progress-bar"></div></div>
+      <div id="progress-text">准备中…</div>
+    </div>
+  </div>
+
+  <script src="lib/fabric.min.js"></script>
+  <script type="module">
+    /* global fabric, IOUtils, PathUtils */
+    const _params = new URLSearchParams(location.search);
+    const _pdfPath = _params.get("pdfPath");
+    const _canvasDir = _params.get("canvasDir");
+    const _itemID = _params.get("itemID");
+    const _canvasItemID = _params.get("canvasItemID");
+
+    // ── Progress ──
+    const progressOverlay = document.getElementById("progress-overlay");
+    const progressBar = document.getElementById("progress-bar");
+    const progressText = document.getElementById("progress-text");
+    const progressTitle = document.getElementById("progress-title");
+
+    function showProgress(pct, msg, title) {
+      progressOverlay.classList.remove("hidden");
+      progressBar.style.width = pct + "%";
+      progressText.textContent = msg;
+      if (title) progressTitle.textContent = title;
+    }
+    function hideProgress() { progressOverlay.classList.add("hidden"); }
+
+    // ── Fabric.js Canvas ──
+    const wrapper = document.getElementById("canvas-wrapper");
+    let _canvas = null;
+
+    function initFabricCanvas() {
+      const w = wrapper.clientWidth;
+      const h = wrapper.clientHeight;
+      _canvas = new fabric.Canvas("fabric-canvas", {
+        width: w, height: h, backgroundColor: "#121225", selection: true,
+      });
+      _canvas.renderAll();
+      window.addEventListener("resize", () => {
+        _canvas.setDimensions({ width: wrapper.clientWidth, height: wrapper.clientHeight });
+        _canvas.renderAll();
+      });
+      _canvas.on("object:modified", saveUndoState);
+      _canvas.on("object:added", saveUndoState);
+      _canvas.on("object:removed", saveUndoState);
+    }
+
+    // ── Undo / Redo ──
+    let _undoStack = [];
+    let _redoStack = [];
+    let _ignoreStateChange = false;
+
+    function saveUndoState() {
+      if (_ignoreStateChange) return;
+      _undoStack.push(_canvas.toJSON(["name"]));
+      if (_undoStack.length > 50) _undoStack.shift();
+      _redoStack = [];
+      updateUndoRedoButtons();
+    }
+    function undo() {
+      if (_undoStack.length <= 1) return;
+      _redoStack.push(_undoStack.pop());
+      const state = _undoStack[_undoStack.length - 1];
+      _ignoreStateChange = true;
+      _canvas.loadFromJSON(state, () => { _canvas.renderAll(); _ignoreStateChange = false; updateUndoRedoButtons(); });
+    }
+    function redo() {
+      if (_redoStack.length === 0) return;
+      const state = _redoStack.pop();
+      _undoStack.push(state);
+      _ignoreStateChange = true;
+      _canvas.loadFromJSON(state, () => { _canvas.renderAll(); _ignoreStateChange = false; updateUndoRedoButtons(); });
+    }
+    function updateUndoRedoButtons() {
+      document.getElementById("btn-undo").disabled = _undoStack.length <= 1;
+      document.getElementById("btn-redo").disabled = _redoStack.length === 0;
+    }
+
+    // ── Tool Mode ──
+    let _currentTool = "select";
+    const toolBtns = { select: "btn-select", draw: "btn-draw", text: "btn-text" };
+
+    function setTool(name) {
+      _currentTool = name;
+      Object.entries(toolBtns).forEach(([k, id]) => {
+        document.getElementById(id).classList.toggle("active", k === name);
+      });
+      document.getElementById("color-pick").style.display = name === "draw" ? "" : "none";
+      document.getElementById("brush-width").style.display = name === "draw" ? "" : "none";
+      if (!_canvas) return;
+      _canvas.isDrawingMode = (name === "draw");
+      if (name === "draw") {
+        _canvas.freeDrawingBrush = new fabric.PencilBrush(_canvas);
+        _canvas.freeDrawingBrush.color = document.getElementById("color-pick").value;
+        _canvas.freeDrawingBrush.width = parseInt(document.getElementById("brush-width").value);
+      }
+      if (name === "select") _canvas.selection = true;
+    }
+
+    // ── Toolbar ──
+    document.getElementById("btn-select").addEventListener("click", () => setTool("select"));
+    document.getElementById("btn-draw").addEventListener("click", () => setTool("draw"));
+    document.getElementById("btn-text").addEventListener("click", () => {
+      setTool("select");
+      if (!_canvas) return;
+      const t = new fabric.IText("双击编辑", {
+        left: _canvas.getWidth() / 2 - 40, top: _canvas.getHeight() / 2 - 12,
+        fontSize: 20, fill: "#ffffff", fontFamily: "system-ui, sans-serif", name: "text",
+      });
+      _canvas.add(t); _canvas.setActiveObject(t); _canvas.renderAll();
+    });
+
+    document.getElementById("color-pick").addEventListener("input", (e) => {
+      if (_canvas?.freeDrawingBrush) _canvas.freeDrawingBrush.color = e.target.value;
+    });
+    document.getElementById("brush-width").addEventListener("input", (e) => {
+      if (_canvas?.freeDrawingBrush) _canvas.freeDrawingBrush.width = parseInt(e.target.value);
+    });
+
+    document.getElementById("btn-front").addEventListener("click", () => {
+      const o = _canvas?.getActiveObject(); if (o) { _canvas.bringObjectToFront(o); _canvas.renderAll(); }
+    });
+    document.getElementById("btn-back").addEventListener("click", () => {
+      const o = _canvas?.getActiveObject(); if (o) { _canvas.sendObjectToBack(o); _canvas.renderAll(); }
+    });
+    document.getElementById("btn-delete").addEventListener("click", deleteSelected);
+    document.getElementById("btn-undo").addEventListener("click", undo);
+    document.getElementById("btn-redo").addEventListener("click", redo);
+
+    // Zoom
+    let _zoomLevel = 1;
+    const zoomLabel = document.getElementById("zoom-label");
+    function applyZoom(z) {
+      _zoomLevel = Math.max(0.1, Math.min(5, z));
+      _canvas.setZoom(_zoomLevel);
+      zoomLabel.textContent = Math.round(_zoomLevel * 100) + "%";
+    }
+    document.getElementById("btn-zoom-in").addEventListener("click", () => applyZoom(_zoomLevel * 1.2));
+    document.getElementById("btn-zoom-out").addEventListener("click", () => applyZoom(_zoomLevel / 1.2));
+    document.getElementById("btn-zoom-fit").addEventListener("click", () => {
+      if (!_canvas) return;
+      const objs = _canvas.getObjects();
+      if (!objs.length) { applyZoom(1); return; }
+      const gr = new fabric.Group(objs);
+      const gw = gr.width + 40, gh = gr.height + 40;
+      gr.destroy(); objs.forEach(o => _canvas.add(o));
+      applyZoom(Math.min(wrapper.clientWidth / gw, wrapper.clientHeight / gh, 2));
+    });
+
+    function onWheel(opt) {
+      let z = _canvas.getZoom() * (0.999 ** opt.e.deltaY);
+      z = Math.max(0.1, Math.min(5, z));
+      _canvas.zoomToPoint({ x: opt.e.offsetX, y: opt.e.offsetY }, z);
+      _zoomLevel = z;
+      zoomLabel.textContent = Math.round(z * 100) + "%";
+      opt.e.preventDefault(); opt.e.stopPropagation();
+    }
+
+    function deleteSelected() {
+      if (!_canvas) return;
+      const active = _canvas.getActiveObject();
+      if (!active) return;
+      if (active.type === "activeselection" || active.type === "activeSelection") {
+        active.forEachObject(o => _canvas.remove(o));
+        _canvas.discardActiveObject();
+      } else { _canvas.remove(active); }
+      _canvas.renderAll();
+    }
+
+    // ── Save / Load (Phase 4) ──
+    const saveStatusEl = document.getElementById("save-status");
+
+    function showSaveStatus(msg, color) {
+      saveStatusEl.textContent = msg;
+      saveStatusEl.style.color = color || "#0f0";
+      setTimeout(() => { saveStatusEl.textContent = ""; }, 3000);
+    }
+
+    /**
+     * Save canvas.json and extracted images to the Zotero storage directory.
+     */
+    async function saveCanvas() {
+      if (!_canvasDir) {
+        showSaveStatus("无存储目录", "#f44");
+        return;
+      }
+      try {
+        // Save canvas JSON
+        const canvasJSON = _canvas.toJSON(["name"]);
+        const jsonStr = JSON.stringify(canvasJSON, null, 2);
+        const jsonPath = _canvasDir + "/canvas.json";
+        await IOUtils.writeUTF8(jsonPath, jsonStr);
+
+        // Save extracted images as files (only new ones not already saved)
+        for (const img of _extractedImages) {
+          const fname = `img-p${img.pageNum}-${img.index}.png`;
+          const fpath = _canvasDir + "/" + fname;
+          const exists = await IOUtils.exists(fpath);
+          if (exists) continue;
+
+          const base64 = img.dataURL.split(",")[1];
+          const binaryStr = atob(base64);
+          const bytes = new Uint8Array(binaryStr.length);
+          for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+          await IOUtils.write(fpath, bytes);
+        }
+
+        showSaveStatus("已保存", "#4f4");
+      } catch (e) {
+        showSaveStatus("保存失败: " + e.message, "#f44");
+      }
+    }
+
+    /**
+     * Load canvas from an existing canvasDir.
+     */
+    async function loadExistingCanvas() {
+      if (!_canvasDir) return false;
+      const jsonPath = _canvasDir + "/canvas.json";
+      try {
+        const exists = await IOUtils.exists(jsonPath);
+        if (!exists) return false;
+
+        const jsonStr = await IOUtils.readUTF8(jsonPath);
+        const canvasData = JSON.parse(jsonStr);
+
+        if (!canvasData.objects || canvasData.objects.length === 0) return false;
+
+        // Rewrite image src paths: stored images use relative names like img-p3-0.png,
+        // but Fabric.js needs file:// URLs for loading.
+        for (const obj of canvasData.objects) {
+          if (obj.type === "image" && obj.src) {
+            // If src is a data URL or already absolute, leave it
+            if (obj.src.startsWith("data:") || obj.src.startsWith("file://")) continue;
+            // Otherwise treat as relative filename in canvasDir
+            obj.src = "file://" + _canvasDir + "/" + obj.src;
+          }
+        }
+
+        _ignoreStateChange = true;
+        await new Promise((resolve) => {
+          _canvas.loadFromJSON(canvasData, () => {
+            _canvas.renderAll();
+            resolve();
+          });
+        });
+        _ignoreStateChange = false;
+        saveUndoState();
+        return true;
+      } catch (e) {
+        console.error("loadExistingCanvas error:", e);
+        return false;
+      }
+    }
+
+    document.getElementById("btn-save").addEventListener("click", saveCanvas);
+
+    // Keyboard shortcuts
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Delete" || e.key === "Backspace") {
+        const ae = document.activeElement;
+        if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA" || ae.isContentEditable)) return;
+        deleteSelected();
+      }
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+      if (ctrl && (e.key === "Z" || (e.key === "z" && e.shiftKey))) { e.preventDefault(); redo(); }
+      if (ctrl && e.key === "y") { e.preventDefault(); redo(); }
+      if (ctrl && e.key === "s") { e.preventDefault(); saveCanvas(); }
+    });
+
+    // ── PDF Image Extraction ──
+    const RENDER_SCALE = 2.5;
+    // Matches: Figure 1, Fig. 2, Fig 3, FIGURE 4, 图 5, Table 1, 表 2,
+    //          Scheme 1, Algorithm 1, Listing 1, Chart 1,
+    //          S1, Figure S1 (supplementary)
+    const CAPTION_KEYWORDS = "Figure|Fig\\.?|FIGURE|FIG\\.?|图|Table|TABLE|表|Scheme|SCHEME|Algorithm|ALGORITHM|Listing|Chart";
+    const CAPTION_RE = new RegExp(`(?:${CAPTION_KEYWORDS})\\s*\\.?\\s*(S?\\d+)`, "i");
+    const CAPTION_START_RE = new RegExp(`^(?:${CAPTION_KEYWORDS})\\s*\\.?\\s*(S?\\d+)`, "i");
+    // Keywords indicating the caption is ABOVE the content (tables, algorithms)
+    const TABLE_LIKE_RE = /^(?:Table|TABLE|表|Algorithm|ALGORITHM|Listing)/i;
+    const WHITE_THRESHOLD = 240;
+    const BLANK_ROW_RATIO = 0.92;
+    let _pdfjsLib = null;
+    let _pdfDoc = null;
+    let _extractedImages = [];
+
+    /**
+     * Caption-based figure extraction.
+     *
+     * 1. Scan every page for "Figure X" / "Fig. X" / "图 X" captions
+     *    using page.getTextContent() — this gives exact page coordinates.
+     * 2. Filter out in-text references (keep only real captions).
+     * 3. Render the page at high resolution.
+     * 4. From each caption's pixel position, scan upward in the rendered
+     *    bitmap to find the white-space gap that separates the figure
+     *    from the body text above it.
+     * 5. Crop that region (figure + caption) and output as a PNG.
+     */
+    async function extractByCaptions(pdfDoc) {
+      const numPages = pdfDoc.numPages;
+      const results = [];
+
+      // Pass 1: find all caption candidates across all pages
+      const rawCandidates = [];
+      for (let p = 1; p <= numPages; p++) {
+        showProgress(Math.round(5 + (p / numPages) * 25), `扫描第 ${p}/${numPages} 页标题…`);
+        let page;
+        try { page = await pdfDoc.getPage(p); } catch { continue; }
+        let textContent;
+        try { textContent = await page.getTextContent(); } catch { page.cleanup(); continue; }
+
+        const items = textContent.items.filter(it => it.str && it.str.trim().length > 0);
+
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx];
+          const str = item.str.trim();
+
+          // Try matching at start of this text item
+          let m = str.match(CAPTION_START_RE);
+
+          // If no match, try merging with the next item
+          // (pdf.js may split "Figure" and "1" into separate spans)
+          if (!m && idx + 1 < items.length) {
+            const nextItem = items[idx + 1];
+            const sameY = Math.abs((item.transform?.[5] || 0) - (nextItem.transform?.[5] || 0)) < 3;
+            if (sameY) {
+              const merged = str + nextItem.str.trim();
+              m = merged.match(CAPTION_START_RE);
+            }
+          }
+
+          if (!m) continue;
+
+          const figNum = parseInt(m[1]);
+          const label = m[0].trim();
+
+          // Heuristic to filter out in-text references like "see Figure 1":
+          // Real captions usually start a new text segment with "Figure X"
+          // and the text item length is relatively short or starts with the keyword
+          const isStartOfItem = str.indexOf(m[0]) === 0;
+          const isCaptionLike = isStartOfItem && (
+            str.length < 200 || // short standalone caption
+            /^(?:Figure|Fig\.?|FIGURE|FIG\.?|图|TABLE|Table|表)\s*\.?\s*\d+[\s.:：]/.test(str)
+          );
+
+          if (!isCaptionLike) continue;
+
+          rawCandidates.push({
+            pageNum: p,
+            label,
+            figNum,
+            pdfY: item.transform[5],
+            pdfX: item.transform[4],
+            height: item.height || 10,
+          });
+        }
+        page.cleanup();
+      }
+
+      // Deduplicate: keep only one caption per figure number
+      // (prefer the one with lower pdfY, which is typically the actual caption below the figure)
+      const bestByFigNum = new Map();
+      for (const c of rawCandidates) {
+        const key = c.label.replace(/\d+/, "") + c.figNum;
+        const existing = bestByFigNum.get(key);
+        if (!existing) {
+          bestByFigNum.set(key, c);
+        }
+        // If multiple matches, keep the first occurrence (earlier page, lower position)
+      }
+      const allCaptions = [...bestByFigNum.values()];
+
+      if (allCaptions.length === 0) {
+        showProgress(50, "未找到 Figure/Fig/图 标题，回退到嵌入位图提取…");
+        return extractEmbeddedImages(pdfDoc);
+      }
+
+      showProgress(35, `找到 ${allCaptions.length} 个图表标题，开始裁剪…`);
+
+      // Group captions by page
+      const captionsByPage = {};
+      for (const c of allCaptions) {
+        (captionsByPage[c.pageNum] ||= []).push(c);
+      }
+      // Sort captions on each page by Y position (top to bottom in PDF coords = descending pdfY)
+      for (const pg of Object.values(captionsByPage)) {
+        pg.sort((a, b) => b.pdfY - a.pdfY);
+      }
+
+      // Pass 2: render pages that contain captions and crop figures
+      const pageNums = Object.keys(captionsByPage).map(Number).sort((a, b) => a - b);
+      for (let pi = 0; pi < pageNums.length; pi++) {
+        const p = pageNums[pi];
+        showProgress(Math.round(35 + (pi / pageNums.length) * 60),
+          `裁剪第 ${p} 页 (${pi + 1}/${pageNums.length})…`);
+
+        let page;
+        try { page = await pdfDoc.getPage(p); } catch { continue; }
+        const vp = page.getViewport({ scale: RENDER_SCALE });
+        const cvs = document.createElement("canvas");
+        cvs.width = vp.width; cvs.height = vp.height;
+        const ctx = cvs.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, vp.width, vp.height);
+        try {
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+        } catch { page.cleanup(); continue; }
+
+        const imgData = ctx.getImageData(0, 0, vp.width, vp.height);
+        const px = imgData.data;
+        const W = vp.width, H = vp.height;
+
+        // Pre-compute row blank ratios
+        const rowBlank = new Float32Array(H);
+        for (let y = 0; y < H; y++) {
+          let wc = 0;
+          for (let x = 0; x < W; x++) {
+            const idx = (y * W + x) * 4;
+            if (px[idx] >= WHITE_THRESHOLD && px[idx+1] >= WHITE_THRESHOLD && px[idx+2] >= WHITE_THRESHOLD) wc++;
+          }
+          rowBlank[y] = wc / W;
+        }
+
+        const captions = captionsByPage[p];
+
+        // Convert all caption positions to pixel coordinates
+        const capPixels = captions.map(cap => {
+          const [cx, cy] = vp.convertToViewportPoint(cap.pdfX, cap.pdfY);
+          const isTableLike = TABLE_LIKE_RE.test(cap.label);
+          return { ...cap, pixelY: Math.round(cy), isTableLike };
+        });
+        // Sort by pixelY ascending (top to bottom in canvas coords)
+        capPixels.sort((a, b) => a.pixelY - b.pixelY);
+
+        const MIN_GAP_ROWS = 5;
+
+        for (let ci = 0; ci < capPixels.length; ci++) {
+          const cap = capPixels[ci];
+          const captionPixelY = cap.pixelY;
+          let top, bottom;
+
+          if (cap.isTableLike) {
+            // Table/Algorithm: caption is ABOVE the content → scan downward
+            top = captionPixelY;
+
+            // Walk upward briefly to include the full caption text
+            for (let y = captionPixelY - 1; y >= Math.max(0, captionPixelY - 80); y--) {
+              if (rowBlank[y] >= BLANK_ROW_RATIO) break;
+              top = y;
+            }
+
+            // Scan downward from caption to find the table content, then the gap after it
+            bottom = captionPixelY;
+            let blankRun = 0;
+            let foundContent = false;
+            for (let y = captionPixelY + 1; y < H; y++) {
+              if (rowBlank[y] < BLANK_ROW_RATIO) { foundContent = true; blankRun = 0; bottom = y; }
+              else {
+                blankRun++;
+                if (foundContent && blankRun >= MIN_GAP_ROWS) break;
+              }
+            }
+            bottom = Math.min(H, bottom + 10);
+          } else {
+            // Figure/Scheme: caption is BELOW the figure → scan upward
+            bottom = captionPixelY;
+
+            // Find end of multi-line caption (scan down)
+            let consecutiveBlank = 0;
+            for (let y = captionPixelY; y < Math.min(H, captionPixelY + 250); y++) {
+              if (rowBlank[y] >= BLANK_ROW_RATIO) {
+                consecutiveBlank++;
+                if (consecutiveBlank >= 4) { bottom = y - consecutiveBlank + 1; break; }
+              } else {
+                consecutiveBlank = 0;
+                bottom = y;
+              }
+            }
+            bottom = Math.min(H, bottom + 10);
+
+            // Scan upward from caption to find the gap above the figure
+            top = 0;
+            let blankRun = 0;
+            for (let y = captionPixelY - 1; y >= 0; y--) {
+              if (rowBlank[y] >= BLANK_ROW_RATIO) {
+                blankRun++;
+                if (blankRun >= MIN_GAP_ROWS) { top = y + blankRun; break; }
+              } else { blankRun = 0; }
+            }
+
+            // If figure is at page top, find first content row
+            if (top === 0 && captionPixelY > 50) {
+              let hasContentNearTop = false;
+              for (let y = 0; y < Math.min(30, captionPixelY); y++) {
+                if (rowBlank[y] < BLANK_ROW_RATIO) { hasContentNearTop = true; break; }
+              }
+              if (!hasContentNearTop) {
+                for (let y = 0; y < captionPixelY; y++) {
+                  if (rowBlank[y] < BLANK_ROW_RATIO) { top = Math.max(0, y - 4); break; }
+                }
+              } else {
+                top = Math.max(0, captionPixelY - Math.round(H * 0.45));
+              }
+            }
+          }
+
+          // Prevent overlap with the previous figure on the same page
+          if (ci > 0) {
+            const prevBottom = capPixels[ci - 1]._cropBottom || 0;
+            if (top < prevBottom) top = prevBottom + 4;
+          }
+
+          if (bottom - top < 30) continue;
+
+          // --- Left/Right trim ---
+          let left = W, right = 0;
+          for (let y = top; y < bottom; y++) {
+            for (let x = 0; x < W; x++) {
+              const idx = (y * W + x) * 4;
+              if (px[idx] < WHITE_THRESHOLD || px[idx+1] < WHITE_THRESHOLD || px[idx+2] < WHITE_THRESHOLD) {
+                if (x < left) left = x;
+                if (x > right) right = x;
+              }
+            }
+          }
+          if (right <= left) continue;
+
+          const pad = 8;
+          const cropL = Math.max(0, left - pad);
+          const cropT = Math.max(0, top - pad);
+          const cropR = Math.min(W, right + pad);
+          const cropB = Math.min(H, bottom + pad);
+          const cropW = cropR - cropL;
+          const cropH = cropB - cropT;
+
+          cap._cropBottom = cropB;
+
+          if (cropW < 50 || cropH < 30) continue;
+
+          const cropCvs = document.createElement("canvas");
+          cropCvs.width = cropW; cropCvs.height = cropH;
+          cropCvs.getContext("2d").drawImage(cvs, cropL, cropT, cropW, cropH, 0, 0, cropW, cropH);
+
+          const dataURL = cropCvs.toDataURL("image/png");
+          cropCvs.width = 0; cropCvs.height = 0; // release memory
+
+          results.push({
+            pageNum: p,
+            index: results.length,
+            type: cap.isTableLike ? "table" : "figure",
+            label: cap.label,
+            dataURL,
+            width: cropW,
+            height: cropH,
+          });
+        }
+        // Release page render canvas
+        cvs.width = 0; cvs.height = 0;
+        page.cleanup();
+      }
+      return results;
+    }
+
+    /**
+     * Render each page as a full image (fallback).
+     */
+    async function renderPagesAsImages(pdfDoc) {
+      const images = [];
+      const numPages = pdfDoc.numPages;
+      for (let p = 1; p <= numPages; p++) {
+        showProgress(Math.round(10 + (p / numPages) * 85), `渲染第 ${p}/${numPages} 页…`);
+        try {
+          const page = await pdfDoc.getPage(p);
+          const vp = page.getViewport({ scale: RENDER_SCALE });
+          const cvs = document.createElement("canvas");
+          cvs.width = vp.width; cvs.height = vp.height;
+          await page.render({ canvasContext: cvs.getContext("2d"), viewport: vp }).promise;
+          const dataURL = cvs.toDataURL("image/png");
+          cvs.width = 0; cvs.height = 0;
+          images.push({ pageNum: p, index: 0, type: "page", dataURL, width: vp.width, height: vp.height });
+          page.cleanup();
+        } catch { /* skip */ }
+      }
+      return images;
+    }
+
+    function imageDataToDataURL(imgObj) {
+      const { width, height, data } = imgObj;
+      let rgba; const px = width * height;
+      if (data.length === px * 4) { rgba = data; }
+      else if (data.length === px * 3) {
+        rgba = new Uint8ClampedArray(px * 4);
+        for (let i = 0, j = 0; i < data.length; i += 3, j += 4) { rgba[j]=data[i]; rgba[j+1]=data[i+1]; rgba[j+2]=data[i+2]; rgba[j+3]=255; }
+      } else if (data.length === px) {
+        rgba = new Uint8ClampedArray(px * 4);
+        for (let i = 0; i < px; i++) { const j=i*4; rgba[j]=rgba[j+1]=rgba[j+2]=data[i]; rgba[j+3]=255; }
+      } else { return null; }
+      const cvs = document.createElement("canvas");
+      cvs.width = width; cvs.height = height;
+      cvs.getContext("2d").putImageData(new ImageData(rgba, width, height), 0, 0);
+      return cvs.toDataURL("image/png");
+    }
+
+    /**
+     * Extract embedded bitmap XObjects (fallback).
+     */
+    async function extractEmbeddedImages(pdfDoc) {
+      const OPS = _pdfjsLib.OPS;
+      const IMG_OPS = new Set([OPS.paintImageXObject, OPS.paintImageMaskXObject, OPS.paintImageXObjectRepeat]);
+      const numPages = pdfDoc.numPages;
+      const images = []; const seenNames = new Set();
+
+      for (let p = 1; p <= numPages; p++) {
+        showProgress(Math.round(10 + (p / numPages) * 85), `扫描第 ${p}/${numPages} 页…`);
+        let page; try { page = await pdfDoc.getPage(p); } catch { continue; }
+        let ops; try { ops = await page.getOperatorList(); } catch { page.cleanup(); continue; }
+
+        for (let i = 0; i < ops.fnArray.length; i++) {
+          if (!IMG_OPS.has(ops.fnArray[i])) continue;
+          const name = ops.argsArray[i][0];
+          if (!name || typeof name !== "string" || seenNames.has(name)) continue;
+          seenNames.add(name);
+          try {
+            const obj = await new Promise((res, rej) => {
+              const t = setTimeout(rej, 10000);
+              page.objs.get(name, (o) => { clearTimeout(t); res(o); });
+            });
+            if (!obj) continue;
+            let dataURL, w, h;
+            if (typeof ImageBitmap !== "undefined" && (obj instanceof ImageBitmap || obj?.bitmap instanceof ImageBitmap)) {
+              const bmp = obj instanceof ImageBitmap ? obj : obj.bitmap;
+              w = bmp.width; h = bmp.height;
+              if (w < 20 || h < 20) continue;
+              const c = document.createElement("canvas"); c.width = w; c.height = h;
+              c.getContext("2d").drawImage(bmp, 0, 0);
+              dataURL = c.toDataURL("image/png");
+            } else if (obj.data && obj.width) {
+              w = obj.width; h = obj.height;
+              if (w < 20 || h < 20) continue;
+              dataURL = imageDataToDataURL(obj);
+            }
+            if (dataURL) images.push({ pageNum: p, index: images.length, type: "embed", dataURL, width: w, height: h });
+          } catch { /* skip */ }
+        }
+        page.cleanup();
+      }
+      return images;
+    }
+
+    async function runExtraction(mode) {
+      if (!_pdfDoc) return [];
+      if (mode === "caption") return extractByCaptions(_pdfDoc);
+      if (mode === "images") return extractEmbeddedImages(_pdfDoc);
+      if (mode === "pages") return renderPagesAsImages(_pdfDoc);
+      return [];
+    }
+
+    function placeImagesOnCanvas(images) {
+      if (!_canvas || !images.length) return;
+      const pad = 30;
+      const maxW = Math.max(wrapper.clientWidth - 60, 800);
+      let x = pad, y = pad, rh = 0;
+      const maxH = 400;
+
+      const promises = images.map(img => {
+        return fabric.FabricImage.fromURL(img.dataURL, { crossOrigin: "anonymous" }).then(fImg => {
+          const sc = Math.min(1, maxH / fImg.height, 500 / fImg.width);
+          fImg.set({
+            scaleX: sc, scaleY: sc,
+            name: img.label ? `${img.label} (p${img.pageNum})` : `img-p${img.pageNum}-${img.index}`,
+          });
+          return { fImg, img };
+        }).catch(() => null);
+      });
+
+      Promise.all(promises).then(items => {
+        _ignoreStateChange = true;
+        for (const item of items) {
+          if (!item) continue;
+          const { fImg, img } = item;
+          const w = fImg.getScaledWidth(), h = fImg.getScaledHeight();
+          if (x + w > maxW && x > pad) { x = pad; y += rh + pad + 20; rh = 0; }
+
+          // Add label text above the image
+          if (img.label) {
+            const lbl = new fabric.FabricText(img.label + ` (p.${img.pageNum})`, {
+              left: x, top: y,
+              fontSize: 13, fill: "#aaaaaa", fontFamily: "system-ui, sans-serif",
+              selectable: false, evented: false, name: "label",
+            });
+            _canvas.add(lbl);
+            fImg.set({ left: x, top: y + 18 });
+            _canvas.add(fImg);
+            rh = Math.max(rh, h + 18);
+          } else {
+            fImg.set({ left: x, top: y });
+            _canvas.add(fImg);
+            rh = Math.max(rh, h);
+          }
+          x += w + pad;
+        }
+        _canvas.renderAll();
+        _ignoreStateChange = false;
+        saveUndoState();
+      });
+    }
+
+    // ── Pan (Alt+drag / middle-button) ──
+    let _panning = false, _panX = 0, _panY = 0;
+    function setupPan() {
+      _canvas.on("mouse:down", (opt) => {
+        if (opt.e.altKey || opt.e.button === 1) {
+          _panning = true; _panX = opt.e.clientX; _panY = opt.e.clientY; _canvas.selection = false;
+        }
+      });
+      _canvas.on("mouse:move", (opt) => {
+        if (!_panning) return;
+        const vpt = _canvas.viewportTransform;
+        vpt[4] += opt.e.clientX - _panX; vpt[5] += opt.e.clientY - _panY;
+        _panX = opt.e.clientX; _panY = opt.e.clientY;
+        _canvas.requestRenderAll();
+      });
+      _canvas.on("mouse:up", () => { _panning = false; if (_currentTool === "select") _canvas.selection = true; });
+    }
+
+    // ── Re-extract button ──
+    document.getElementById("btn-re-extract").addEventListener("click", async () => {
+      if (!_pdfDoc) return;
+      const mode = document.getElementById("extract-mode").value;
+      // Clear canvas
+      _canvas.clear();
+      _canvas.backgroundColor = "#121225";
+      _canvas.renderAll();
+      _undoStack = []; _redoStack = [];
+
+      showProgress(0, "重新提取中…", "正在提取 PDF 图片…");
+      _extractedImages = await runExtraction(mode);
+      showProgress(95, `共 ${_extractedImages.length} 张图片，正在放置到画布…`);
+      placeImagesOnCanvas(_extractedImages);
+      if (_canvasDir && _extractedImages.length > 0) {
+        setTimeout(async () => { try { await saveCanvas(); } catch {} }, 1000);
+      }
+      setTimeout(hideProgress, 600);
+    });
+
+    // ── Main ──
+    async function init() {
+      initFabricCanvas();
+      _canvas.on("mouse:wheel", onWheel);
+      setupPan();
+      _undoStack.push(_canvas.toJSON(["name"]));
+
+      // Try loading existing canvas first
+      if (_canvasDir) {
+        showProgress(0, "检查已有画布…", "加载画布");
+        const loaded = await loadExistingCanvas();
+        if (loaded) {
+          hideProgress();
+          return;
+        }
+      }
+
+      // Extract from PDF
+      if (_pdfPath) {
+        showProgress(0, "加载 pdf.js…", "正在提取 PDF 图片…");
+        try {
+          const mod = await import("./lib/pdf.min.mjs");
+          _pdfjsLib = mod;
+          _pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("./lib/pdf.worker.min.mjs", document.baseURI).href;
+
+          showProgress(5, "读取 PDF 文件…");
+          const raw = await IOUtils.read(_pdfPath);
+          const pdfData = raw.buffer ? new Uint8Array(raw) : raw;
+
+          showProgress(10, "解析 PDF…");
+          _pdfDoc = await _pdfjsLib.getDocument({ data: pdfData, cMapPacked: true }).promise;
+
+          const mode = document.getElementById("extract-mode").value;
+          _extractedImages = await runExtraction(mode);
+
+          showProgress(95, `共 ${_extractedImages.length} 张图片，正在放置到画布…`);
+          placeImagesOnCanvas(_extractedImages);
+
+          if (_canvasDir && _extractedImages.length > 0) {
+            setTimeout(async () => { try { await saveCanvas(); } catch {} }, 1000);
+          }
+
+          setTimeout(hideProgress, 600);
+        } catch (e) {
+          showProgress(100, "提取失败: " + (e.message || e));
+        }
+      } else {
+        hideProgress();
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

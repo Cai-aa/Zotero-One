@@ -12,6 +12,8 @@ import { ItemNumberingFactory } from "./modules/itemNumbering";
 import { ItemCheckboxFactory } from "./modules/itemCheckbox";
 import { QuickPreview } from "./modules/quickPreview";
 import { ReaderToolbar } from "./modules/readerToolbar";
+import { ProGate } from "./modules/proGate";
+import { ImageExtractor } from "./modules/imageExtractor";
 
 async function onStartup() {
   await Promise.all([
@@ -144,6 +146,74 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
       const item = items[0];
       if (item.isPDFAttachment()) return true;
       if (item.isRegularItem() && item.getAttachments().length > 0) return true;
+      return false;
+    },
+  });
+
+  ztoolkit.Menu.register("item", {
+    tag: "menuitem",
+    label: "提取文献图片 (Pro)",
+    commandListener: async () => {
+      if (!ProGate.requirePro()) return;
+      const pane = Zotero.getActiveZoteroPane();
+      const items = pane?.getSelectedItems() || [];
+      if (!items.length) return;
+      const pdfAtt = await ImageExtractor.findPDFAttachment(items[0]);
+      if (pdfAtt) {
+        await ImageExtractor.openImageCanvas(pdfAtt);
+      }
+    },
+    getVisibility: (_elem: any, _ev: any) => {
+      const pane = Zotero.getActiveZoteroPane();
+      const items = pane?.getSelectedItems() || [];
+      if (items.length !== 1) return false;
+      const item = items[0];
+      if (item.isPDFAttachment()) return true;
+      if (item.isRegularItem() && item.getAttachments().length > 0)
+        return true;
+      return false;
+    },
+  });
+
+  ztoolkit.Menu.register("item", {
+    tag: "menuitem",
+    label: "打开图片画布 (Pro)",
+    commandListener: async () => {
+      if (!ProGate.requirePro()) return;
+      const pane = Zotero.getActiveZoteroPane();
+      const items = pane?.getSelectedItems() || [];
+      if (!items.length) return;
+      const item = items[0];
+      const parent = item.isRegularItem()
+        ? item
+        : item.parentItem || item;
+      const canvasAtt =
+        await ImageExtractor.findExistingCanvasAttachment(parent);
+      if (canvasAtt) {
+        await ImageExtractor.openExistingCanvas(canvasAtt);
+      }
+    },
+    getVisibility: (_elem: any, _ev: any) => {
+      try {
+        const pane = Zotero.getActiveZoteroPane();
+        const items = pane?.getSelectedItems() || [];
+        if (items.length !== 1) return false;
+        const item = items[0];
+        const parent = item.isRegularItem()
+          ? item
+          : item.parentItem || item;
+        if (!parent) return false;
+        const attIds = parent.getAttachments();
+        for (const aid of attIds) {
+          const att = Zotero.Items.get(aid);
+          if (att) {
+            const note = att.getNote?.() || "";
+            if (note.includes("zotero-one-image-canvas")) return true;
+          }
+        }
+      } catch {
+        // silent
+      }
       return false;
     },
   });
