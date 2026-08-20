@@ -1,7 +1,7 @@
 {
   "name": "zotero-one",
   "type": "module",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Zotero One - Enhanced productivity plugin with item numbering and quick preview features",
   "config": {
     "addonName": "Zotero One",
